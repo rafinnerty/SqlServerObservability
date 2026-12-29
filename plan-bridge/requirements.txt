@@ -1,0 +1,2 @@
+# pymssql 2.6.0 has a cp312 manylinux x86_64 wheel with FreeTDS bundled.
+pymssql==2.6.0

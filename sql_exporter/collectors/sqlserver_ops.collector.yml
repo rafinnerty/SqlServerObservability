@@ -1,0 +1,219 @@
+# Operations, security and reliability metrics for the lab (sql1, sql2).
+#
+# Required permissions for the monitoring login (see scripts/create-monitoring-login.sql):
+#   GRANT CONNECT SQL, VIEW SERVER STATE, VIEW ANY DEFINITION, CONNECT ANY DATABASE
+#   msdb: user sql_exporter_mon, SQLAgentReaderRole (jobs), SELECT on dbo.backupset
+#         and dbo.suspect_pages.
+#   No sysadmin and no securityadmin. Failed logins are counted from
+#   sys.dm_os_ring_buffers (RING_BUFFER_SECURITY_ERROR), which needs only
+#   VIEW SERVER STATE, instead of xp_readerrorlog, which needs sysadmin
+#   (or securityadmin).
+#
+# Every query runs from the master context and returns one row per series, so a
+# quiet instance still reports 0 rather than "no data".
+collector_name: sqlserver_ops
+
+# These change slowly compared with the 15s scrape; run at most once a minute.
+min_interval: 60s
+
+metrics:
+  # ---- SQL Agent jobs -------------------------------------------------------
+  # sysjobhistory.run_date / run_time are local server time integers (YYYYMMDD,
+  # HHMMSS). Only the job outcome row (step_id = 0) is counted, so a job with
+  # several failed steps counts once. run_status 0 = Failed.
+  - metric_name: mssql_agent_failed_jobs_24h
+    type: gauge
+    help: 'SQL Agent job executions that failed in the last 24 hours (job outcome rows).'
+    values: [failed_jobs]
+    query: |
+      SELECT COUNT(*) AS failed_jobs
+      FROM msdb.dbo.sysjobhistory AS h
+      WHERE h.step_id = 0
+        AND h.run_status = 0
+        AND h.run_date > 0
+        AND DATETIMEFROMPARTS(h.run_date / 10000, (h.run_date / 100) % 100, h.run_date % 100,
+                              h.run_time / 10000, (h.run_time / 100) % 100, h.run_time % 100, 0)
+            >= DATEADD(hour, -24, GETDATE())
+
+  # sysjobactivity keeps one row per job per Agent session; only the current
+  # Agent session (latest session_id in syssessions) describes jobs running now.
+  - metric_name: mssql_agent_running_jobs
+    type: gauge
+    help: 'SQL Agent jobs running right now.'
+    values: [running_jobs]
+    query: |
+      SELECT COUNT(*) AS running_jobs
+      FROM msdb.dbo.sysjobactivity AS a
+      WHERE a.session_id = (SELECT MAX(s.session_id) FROM msdb.dbo.syssessions AS s)
+        AND a.start_execution_date IS NOT NULL
+        AND a.stop_execution_date IS NULL
+
+  - metric_name: mssql_agent_disabled_jobs
+    type: gauge
+    help: 'SQL Agent jobs that are disabled.'
+    values: [disabled_jobs]
+    query: |
+      SELECT COUNT(*) AS disabled_jobs
+      FROM msdb.dbo.sysjobs AS j
+      WHERE j.enabled = 0
+
+  # ---- Backup freshness -----------------------------------------------------
+  # One series per online database (except tempdb) and backup type:
+  # D = full, I = differential, L = log. Copy-only backups are ignored.
+  # A database that has never had that backup type reports 99999 hours, so a
+  # "never backed up" database turns red instead of disappearing.
+  # On an AG secondary the history lives in msdb on the primary, so secondaries
+  # can report 99999; read this metric on the primary.
+  - metric_name: mssql_backup_age_hours
+    type: gauge
+    help: 'Hours since the last full (D), differential (I) or log (L) backup per online database; 99999 = never.'
+    key_labels:
+      - db
+      - type
+    values: [age_hours]
+    query: |
+      SELECT
+          d.name AS db,
+          t.type AS type,
+          COALESCE(DATEDIFF(hour, MAX(b.backup_finish_date), GETDATE()), 99999) AS age_hours
+      FROM sys.databases AS d
+      CROSS JOIN (VALUES ('D'), ('I'), ('L')) AS t(type)
+      LEFT JOIN msdb.dbo.backupset AS b
+             ON b.database_name = d.name
+            AND b.type = t.type
+            AND ISNULL(b.is_copy_only, 0) = 0
+      WHERE d.state = 0
+        AND d.database_id <> 2
+      GROUP BY d.name, t.type
+
+  # ---- Deadlocks ------------------------------------------------------------
+  # Despite the "/sec" in its name this is a cumulative counter since startup.
+  - metric_name: mssql_deadlocks_total
+    type: counter
+    help: 'Cumulative number of lock requests that resulted in a deadlock (SQLServer:Locks, Number of Deadlocks/sec, _Total).'
+    values: [deadlocks]
+    query: |
+      SELECT CAST(cntr_value AS bigint) AS deadlocks
+      FROM sys.dm_os_performance_counters
+      WHERE RTRIM(counter_name) = 'Number of Deadlocks/sec'
+        AND object_name LIKE '%:Locks%'
+        AND RTRIM(instance_name) = '_Total'
+
+  # ---- Live blocking --------------------------------------------------------
+  - metric_name: mssql_blocked_sessions
+    type: gauge
+    help: 'Requests that are currently blocked by another session.'
+    values: [blocked]
+    query_ref: blocking
+
+  - metric_name: mssql_max_blocking_seconds
+    type: gauge
+    help: 'Longest current block in seconds (0 when nothing is blocked).'
+    values: [max_block_seconds]
+    query_ref: blocking
+
+  # ---- Memory ---------------------------------------------------------------
+  # Top 8 clerks by memory. The set of clerks in the top 8 can change, which is
+  # fine for a gauge; cardinality stays at 8 per instance.
+  - metric_name: mssql_memory_clerk_mb
+    type: gauge
+    help: 'Memory in MB held by each of the top 8 memory clerks.'
+    key_labels:
+      - clerk
+    values: [clerk_mb]
+    query: |
+      SELECT TOP (8)
+          REPLACE(mc.type, 'MEMORYCLERK_', '') AS clerk,
+          CAST(SUM(mc.pages_kb) / 1024.0 AS float) AS clerk_mb
+      FROM sys.dm_os_memory_clerks AS mc
+      GROUP BY mc.type
+      ORDER BY SUM(mc.pages_kb) DESC
+
+  - metric_name: mssql_memory_grants_waiting
+    type: gauge
+    help: 'Queries waiting for a workspace memory grant (RESOURCE_SEMAPHORE).'
+    values: [waiting]
+    query: |
+      SELECT COUNT(*) AS waiting
+      FROM sys.dm_exec_query_memory_grants AS g
+      WHERE g.grant_time IS NULL
+
+  # ---- Database health and configuration drift ------------------------------
+  - metric_name: mssql_suspect_pages_total
+    type: gauge
+    help: 'Rows in msdb.dbo.suspect_pages (suspect, bad page checksum, torn page, restore errors).'
+    values: [suspect_pages]
+    query: |
+      SELECT COUNT(*) AS suspect_pages
+      FROM msdb.dbo.suspect_pages AS sp
+
+  - metric_name: mssql_db_not_online_count
+    type: gauge
+    help: 'Databases that are not ONLINE (restoring, recovering, suspect, offline, ...).'
+    values: [not_online]
+    query: |
+      SELECT COUNT(*) AS not_online
+      FROM sys.databases AS d
+      WHERE d.state <> 0
+
+  - metric_name: mssql_db_config_drift_count
+    type: gauge
+    help: 'Online user databases with a configuration issue: auto_close, auto_shrink, page_verify_not_checksum.'
+    key_labels:
+      - issue
+    values: [db_count]
+    query: |
+      SELECT i.issue,
+             SUM(CASE i.issue
+                   WHEN 'auto_close' THEN CASE WHEN d.is_auto_close_on = 1 THEN 1 ELSE 0 END
+                   WHEN 'auto_shrink' THEN CASE WHEN d.is_auto_shrink_on = 1 THEN 1 ELSE 0 END
+                   ELSE CASE WHEN d.page_verify_option_desc <> N'CHECKSUM' THEN 1 ELSE 0 END
+                 END) AS db_count
+      FROM (VALUES ('auto_close'), ('auto_shrink'), ('page_verify_not_checksum')) AS i(issue)
+      LEFT JOIN sys.databases AS d
+             ON d.state = 0
+            AND d.database_id > 4
+      GROUP BY i.issue
+
+  # ---- Security -------------------------------------------------------------
+  # The ring buffer keeps a limited number of recent records, so this is a
+  # "recent security errors" gauge, not a cumulative counter.
+  - metric_name: mssql_security_errors_ring_buffer
+    type: gauge
+    help: 'Security error records (for example failed logins, error 18456) currently held in the RING_BUFFER_SECURITY_ERROR ring buffer.'
+    values: [security_errors]
+    query: |
+      SELECT COUNT(*) AS security_errors
+      FROM sys.dm_os_ring_buffers AS rb
+      WHERE rb.ring_buffer_type = N'RING_BUFFER_SECURITY_ERROR'
+
+  # ---- Failed logins (from dba_observability_audit XE ring buffer) ----------
+  # Captures SQL Auth (18456) and untrusted domain (18452) failed logins in the
+  # last 24h via VIEW SERVER STATE. Returns 0 cleanly if the XE session is absent.
+  - metric_name: mssql_failed_logins_24h
+    type: gauge
+    help: 'Failed logins (18456/18452) captured in the dba_observability_audit XE ring buffer over the last 24 hours.'
+    values: [failed_logins]
+    query: |
+      ;WITH xe AS (
+          SELECT CAST(t.target_data AS xml) AS target_xml
+          FROM sys.dm_xe_sessions AS s
+          INNER JOIN sys.dm_xe_session_targets AS t
+                  ON t.event_session_address = s.address
+          WHERE s.name = N'dba_observability_audit'
+            AND t.target_name = N'ring_buffer'
+      )
+      SELECT COUNT(*) AS failed_logins
+      FROM xe
+      CROSS APPLY xe.target_xml.nodes('/RingBufferTarget/event[@name="error_reported"]') AS n(ev)
+      WHERE n.ev.value('(data[@name="error_number"]/value)[1]', 'int') IN (18456, 18452)
+        AND n.ev.value('(@timestamp)[1]', 'datetime2') >= DATEADD(hour, -24, SYSUTCDATETIME())
+
+queries:
+  - query_name: blocking
+    query: |
+      SELECT
+          COUNT(*) AS blocked,
+          CAST(COALESCE(MAX(r.wait_time), 0) / 1000.0 AS float) AS max_block_seconds
+      FROM sys.dm_exec_requests AS r
+      WHERE r.blocking_session_id > 0

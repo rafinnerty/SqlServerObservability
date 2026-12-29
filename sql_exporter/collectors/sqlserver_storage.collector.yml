@@ -1,0 +1,118 @@
+# Storage, disk capacity and tempdb metrics for the lab (sql1, sql2).
+#
+# Required permissions for the monitoring login (see scripts/create-monitoring-login.sql):
+#   GRANT CONNECT SQL, VIEW SERVER STATE, VIEW ANY DEFINITION
+#   (VIEW SERVER STATE covers VIEW SERVER PERFORMANCE STATE on SQL Server 2022+,
+#    which is what sys.dm_os_volume_stats, sys.dm_db_log_info and
+#    tempdb.sys.dm_db_file_space_usage need.)
+#
+# Every query runs from the master context, so no per-database USE is needed.
+collector_name: sqlserver_storage
+
+# Capacity changes slowly; do not re-run these queries more often than once a minute
+# even if Prometheus scrapes every 15s (cached results are returned in between).
+min_interval: 60s
+
+metrics:
+  # One row per volume that holds at least one database file.
+  - metric_name: mssql_volume_total_bytes
+    type: gauge
+    help: 'Total size in bytes of an OS volume that holds SQL Server database files.'
+    key_labels:
+      - volume_mount_point
+      - logical_volume_name
+    values: [total_bytes]
+    query_ref: volume_stats
+
+  - metric_name: mssql_volume_available_bytes
+    type: gauge
+    help: 'Available free space in bytes on an OS volume that holds SQL Server database files.'
+    key_labels:
+      - volume_mount_point
+      - logical_volume_name
+    values: [available_bytes]
+    query_ref: volume_stats
+
+  # Allocated size of each database file (not the space used inside the file).
+  - metric_name: mssql_db_file_size_bytes
+    type: gauge
+    help: 'Allocated size in bytes of a database file, per database, file and file type (ROWS, LOG, FILESTREAM).'
+    key_labels:
+      - db
+      - file_name
+      - file_type
+    values: [size_bytes]
+    query: |
+      SELECT
+          DB_NAME(mf.database_id) AS db,
+          mf.name                 AS file_name,
+          mf.type_desc            AS file_type,
+          CAST(mf.size AS bigint) * 8192 AS size_bytes
+      FROM sys.master_files AS mf
+      WHERE mf.state_desc = N'ONLINE'
+
+  # High VLF counts slow down recovery, restores and log backups.
+  - metric_name: mssql_db_log_vlf_count
+    type: gauge
+    help: 'Number of virtual log files (VLFs) in the transaction log, per online database.'
+    key_labels:
+      - db
+    values: [vlf_count]
+    query: |
+      SELECT
+          d.name  AS db,
+          COUNT(*) AS vlf_count
+      FROM sys.databases AS d
+      CROSS APPLY sys.dm_db_log_info(d.database_id) AS l
+      WHERE d.state = 0
+      GROUP BY d.name
+
+  # One series per online database; the label says why the log cannot be reused
+  # (NOTHING when there is nothing to wait for). Cardinality = number of databases.
+  - metric_name: mssql_db_log_reuse_wait
+    type: gauge
+    help: '1 per online database; the log_reuse_wait label is sys.databases.log_reuse_wait_desc.'
+    key_labels:
+      - db
+      - log_reuse_wait
+    values: [present]
+    query: |
+      SELECT
+          d.name AS db,
+          COALESCE(d.log_reuse_wait_desc, N'UNKNOWN') AS log_reuse_wait,
+          CAST(1 AS int) AS present
+      FROM sys.databases AS d
+      WHERE d.state = 0
+
+  # tempdb usage split into the four buckets DBAs care about.
+  - metric_name: mssql_tempdb_space_mb
+    type: gauge
+    help: 'tempdb space in MB by bucket: user_objects, internal_objects, version_store, unallocated.'
+    key_labels:
+      - bucket
+    values: [space_mb]
+    query: |
+      SELECT
+          v.bucket,
+          CAST(v.space_mb AS float) AS space_mb
+      FROM (
+          SELECT
+              CAST(SUM(fsu.user_object_reserved_page_count)     * 8.0 / 1024 AS decimal(18, 2)) AS user_objects,
+              CAST(SUM(fsu.internal_object_reserved_page_count) * 8.0 / 1024 AS decimal(18, 2)) AS internal_objects,
+              CAST(SUM(fsu.version_store_reserved_page_count)   * 8.0 / 1024 AS decimal(18, 2)) AS version_store,
+              CAST(SUM(fsu.unallocated_extent_page_count)       * 8.0 / 1024 AS decimal(18, 2)) AS unallocated
+          FROM tempdb.sys.dm_db_file_space_usage AS fsu
+      ) AS s
+      UNPIVOT (space_mb FOR bucket IN (user_objects, internal_objects, version_store, unallocated)) AS v
+
+queries:
+  - query_name: volume_stats
+    query: |
+      SELECT
+          vs.volume_mount_point,
+          COALESCE(NULLIF(vs.logical_volume_name, N''), N'(none)') AS logical_volume_name,
+          MAX(vs.total_bytes)     AS total_bytes,
+          MAX(vs.available_bytes) AS available_bytes
+      FROM sys.master_files AS mf
+      CROSS APPLY sys.dm_os_volume_stats(mf.database_id, mf.file_id) AS vs
+      GROUP BY vs.volume_mount_point, COALESCE(NULLIF(vs.logical_volume_name, N''), N'(none)')

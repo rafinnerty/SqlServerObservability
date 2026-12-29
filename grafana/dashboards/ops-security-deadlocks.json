@@ -1,0 +1,1554 @@
+{
+  "uid": "ops-security-deadlocks",
+  "title": "SQL Server Ops, Security & Deadlock Analysis",
+  "description": "SQL Agent jobs, backup freshness, failed logins, important error events, deadlocks with one-click analysis, live blocking, memory clerks and configuration drift. Least-privilege monitoring login, no sysadmin.",
+  "tags": [
+    "sql-server",
+    "ops",
+    "security",
+    "deadlocks"
+  ],
+  "timezone": "browser",
+  "editable": true,
+  "graphTooltip": 1,
+  "schemaVersion": 39,
+  "refresh": "1m",
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "links": [
+    {
+      "title": "Overview",
+      "type": "link",
+      "url": "/d/sql-server-overview",
+      "icon": "dashboard",
+      "keepTime": true,
+      "includeVars": true,
+      "targetBlank": false
+    },
+    {
+      "title": "Query Store & Plans",
+      "type": "link",
+      "url": "/d/query-store-drilldown",
+      "icon": "dashboard",
+      "keepTime": true,
+      "includeVars": true,
+      "targetBlank": false
+    },
+    {
+      "title": "Storage & TempDB",
+      "type": "link",
+      "url": "/d/storage-capacity-trending",
+      "icon": "dashboard",
+      "keepTime": true,
+      "includeVars": true,
+      "targetBlank": false
+    },
+    {
+      "title": "Ops, Security & Deadlocks",
+      "type": "link",
+      "url": "/d/ops-security-deadlocks",
+      "icon": "dashboard",
+      "keepTime": true,
+      "includeVars": true,
+      "targetBlank": false
+    },
+    {
+      "title": "Plan Visualizer",
+      "type": "link",
+      "url": "http://localhost:8080/",
+      "icon": "external link",
+      "keepTime": true,
+      "includeVars": true,
+      "targetBlank": true
+    }
+  ],
+  "templating": {
+    "list": [
+      {
+        "name": "target",
+        "label": "SQL Server (metrics)",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+        },
+        "definition": "label_values(mssql_instance_up, target)",
+        "query": {
+          "qryType": 1,
+          "query": "label_values(mssql_instance_up, target)",
+          "refId": "PrometheusVariableQueryEditor-VariableQuery"
+        },
+        "refresh": 2,
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": true,
+        "sort": 1,
+        "current": {
+          "selected": true,
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "options": [],
+        "hide": 0,
+        "regex": ""
+      },
+      {
+        "name": "ds",
+        "label": "SQL Server (tables)",
+        "type": "datasource",
+        "query": "mssql",
+        "regex": "/^SQL Server - /",
+        "refresh": 1,
+        "current": {},
+        "hide": 0
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 100,
+      "type": "row",
+      "title": "Health & Live KPIs",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      }
+    },
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Failed Agent Jobs (24h)",
+      "description": "mssql_agent_failed_jobs_24h: SQL Agent job outcome rows with status Failed in the last 24 hours.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 0,
+        "y": 1
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "mssql_agent_failed_jobs_24h{target=~\"$target\"}",
+          "legendFormat": "{{target}}",
+          "instant": true,
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 3
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "n/a",
+                  "color": "text"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "auto",
+        "justifyMode": "auto"
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Deadlocks (in range)",
+      "description": "Increase of mssql_deadlocks_total over the dashboard time range.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 4,
+        "y": 1
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "sum by (target) (increase(mssql_deadlocks_total{target=~\"$target\"}[$__range]))",
+          "legendFormat": "{{target}}",
+          "instant": true,
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 5
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "n/a",
+                  "color": "text"
+                }
+              }
+            }
+          ],
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "auto",
+        "justifyMode": "auto"
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Blocked Sessions",
+      "description": "mssql_blocked_sessions: requests currently blocked by another session.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 8,
+        "y": 1
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "mssql_blocked_sessions{target=~\"$target\"}",
+          "legendFormat": "{{target}}",
+          "instant": true,
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 5
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "n/a",
+                  "color": "text"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "auto",
+        "justifyMode": "auto"
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Waiting Memory Grants",
+      "description": "mssql_memory_grants_waiting: queries waiting for a workspace memory grant (RESOURCE_SEMAPHORE).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 12,
+        "y": 1
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "mssql_memory_grants_waiting{target=~\"$target\"}",
+          "legendFormat": "{{target}}",
+          "instant": true,
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 3
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "n/a",
+                  "color": "text"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "auto",
+        "justifyMode": "auto"
+      }
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Suspect Pages",
+      "description": "mssql_suspect_pages_total: rows in msdb.dbo.suspect_pages.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 16,
+        "y": 1
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "mssql_suspect_pages_total{target=~\"$target\"}",
+          "legendFormat": "{{target}}",
+          "instant": true,
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "n/a",
+                  "color": "text"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "auto",
+        "justifyMode": "auto"
+      }
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "Non-Online DBs",
+      "description": "mssql_db_not_online_count: databases whose state is not ONLINE.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 20,
+        "y": 1
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "mssql_db_not_online_count{target=~\"$target\"}",
+          "legendFormat": "{{target}}",
+          "instant": true,
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "n/a",
+                  "color": "text"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "auto",
+        "justifyMode": "auto"
+      }
+    },
+    {
+      "id": 101,
+      "type": "row",
+      "title": "Deadlocks & Blocking",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 5
+      }
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Deadlocks & Live Blocking Trend",
+      "description": "Deadlocks per 5 minutes (increase of the cumulative deadlock counter), blocked sessions and the longest current block.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 10,
+        "x": 0,
+        "y": 6
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "sum by (target) (increase(mssql_deadlocks_total{target=~\"$target\"}[5m]))",
+          "legendFormat": "{{target}} deadlocks / 5m",
+          "range": true,
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "mssql_blocked_sessions{target=~\"$target\"}",
+          "legendFormat": "{{target}} blocked sessions",
+          "range": true,
+          "refId": "B"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "mssql_max_blocking_seconds{target=~\"$target\"}",
+          "legendFormat": "{{target}} longest block (s)",
+          "range": true,
+          "refId": "C"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true,
+            "axisPlacement": "auto"
+          },
+          "min": 0,
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "showLegend": true,
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 8,
+      "type": "table",
+      "title": "Recent Deadlocks (system_health)",
+      "description": "Deadlock graphs captured by the built-in system_health Extended Events session within the dashboard time range (UTC). Click Analyze Deadlock or the victim SPID to open the Deadlock Analyzer on plan-bridge (port 8080). system_health keeps a limited history.",
+      "datasource": {
+        "type": "mssql",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 14,
+        "x": 10,
+        "y": 6
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "mssql",
+            "uid": "${ds}"
+          },
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true,
+          "rawSql": "-- Recent deadlocks from the built-in system_health Extended Events session.\n-- Needs VIEW SERVER STATE only. Timestamps are UTC; $__timeFrom()/$__timeTo() are UTC.\nDECLARE @from datetime2(3) = CAST($__timeFrom() AS datetime2(3));\nDECLARE @to   datetime2(3) = CAST($__timeTo() AS datetime2(3));\n\n;WITH ev AS (\n    SELECT CAST(x.timestamp_utc AS datetime2(3)) AS ts_utc,\n           CAST(x.event_data AS xml)             AS x\n    FROM sys.fn_xe_file_target_read_file(N'system_health*.xel', NULL, NULL, NULL) AS x\n    WHERE x.object_name = N'xml_deadlock_report'\n),\ndl AS (\n    SELECT e.ts_utc,\n           e.x.value('(/event/data[@name=\"xml_report\"]/value/deadlock/victim-list/victimProcess/@id)[1]', 'nvarchar(100)') AS victim_id,\n           e.x.query('/event/data[@name=\"xml_report\"]/value/deadlock') AS g\n    FROM ev AS e\n    WHERE e.ts_utc >= @from AND e.ts_utc <= @to\n)\nSELECT TOP (100)\n    N'Analyze Deadlock'                                                   AS Analyze,\n    LOWER(CONVERT(nvarchar(128), @@SERVERNAME))                           AS target_name,\n    CONVERT(varchar(23), d.ts_utc, 126) + 'Z'                             AS event_ts,\n    d.ts_utc                                                              AS event_time_utc,\n    v.p.value('@spid', 'int')                                             AS victim_spid,\n    v.p.value('@loginname', 'nvarchar(128)')                              AS victim_login,\n    v.p.value('@clientapp', 'nvarchar(256)')                              AS victim_app,\n    v.p.value('@currentdbname', 'nvarchar(128)')                          AS [database],\n    v.p.value('@isolationlevel', 'nvarchar(60)')                          AS isolation_level,\n    v.p.value('@waitresource', 'nvarchar(256)')                           AS wait_resource,\n    STUFF(r.types, 1, 2, N'')                                             AS resource_types,\n    d.g.value('count(/deadlock/process-list/process)', 'int')             AS processes,\n    LEFT(REPLACE(REPLACE(COALESCE(NULLIF(LTRIM(RTRIM(v.p.value('(inputbuf/text())[1]', 'nvarchar(max)'))), N''),\n                         v.p.value('(executionStack/frame/text())[1]', 'nvarchar(max)')),\n                 CHAR(13), N' '), CHAR(10), N' '), 200)                   AS victim_sql\nFROM dl AS d\nOUTER APPLY d.g.nodes('/deadlock/process-list/process') AS v(p)\nCROSS APPLY (\n    SELECT (\n        SELECT DISTINCT N', ' + n.r.value('local-name(.)', 'nvarchar(60)')\n        FROM d.g.nodes('/deadlock/resource-list/*') AS n(r)\n        FOR XML PATH(''), TYPE\n    ).value('.', 'nvarchar(400)') AS types\n) AS r\nWHERE v.p.value('@id', 'nvarchar(100)') = d.victim_id\nORDER BY d.ts_utc DESC;\n",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true,
+            "inspect": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Analyze"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Open in the Deadlock Analyzer",
+                    "url": "http://localhost:8080/deadlock?target=${__data.fields.target_name}&ts=${__data.fields.event_ts}",
+                    "targetBlank": true
+                  }
+                ]
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "victim_spid"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Open in the Deadlock Analyzer",
+                    "url": "http://localhost:8080/deadlock?target=${__data.fields.target_name}&ts=${__data.fields.event_ts}",
+                    "targetBlank": true
+                  }
+                ]
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "target_name"
+            },
+            "properties": [
+              {
+                "id": "custom.hidden",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "event_ts"
+            },
+            "properties": [
+              {
+                "id": "custom.hidden",
+                "value": true
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false,
+          "reducer": [
+            "sum"
+          ],
+          "fields": ""
+        }
+      }
+    },
+    {
+      "id": 9,
+      "type": "table",
+      "title": "Live Head Blockers & Active Blocking Chains",
+      "description": "Sessions blocked right now and the sessions blocking them, from sys.dm_exec_requests and sys.dm_exec_sessions. HEAD BLOCKER = blocking others but not blocked itself. Live view; not affected by the time range.",
+      "datasource": {
+        "type": "mssql",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 15
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "mssql",
+            "uid": "${ds}"
+          },
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true,
+          "rawSql": "-- Sessions involved in blocking right now: blocked requests and their blockers.\n-- Needs VIEW SERVER STATE.\n;WITH blocked AS (\n    SELECT r.session_id, r.blocking_session_id\n    FROM sys.dm_exec_requests AS r\n    WHERE r.blocking_session_id > 0\n),\ninvolved AS (\n    SELECT session_id FROM blocked\n    UNION\n    SELECT blocking_session_id FROM blocked\n)\nSELECT\n    s.session_id,\n    r.blocking_session_id,\n    CASE WHEN EXISTS (SELECT 1 FROM blocked AS b WHERE b.blocking_session_id = s.session_id)\n              AND NOT EXISTS (SELECT 1 FROM blocked AS b WHERE b.session_id = s.session_id)\n         THEN N'HEAD BLOCKER' ELSE N'blocked' END                       AS role,\n    (SELECT COUNT(*) FROM blocked AS b WHERE b.blocking_session_id = s.session_id) AS sessions_blocked,\n    s.login_name,\n    s.host_name,\n    s.program_name,\n    DB_NAME(COALESCE(r.database_id, s.database_id))                     AS [database],\n    COALESCE(r.status, s.status)                                       AS status,\n    r.wait_type,\n    CAST(r.wait_time / 1000.0 AS decimal(18, 1))                        AS wait_seconds,\n    r.wait_resource,\n    s.open_transaction_count,\n    LEFT(REPLACE(REPLACE(SUBSTRING(t.text, (COALESCE(r.statement_start_offset, 0) / 2) + 1,\n        CASE WHEN COALESCE(r.statement_end_offset, -1) = -1 THEN 4000\n             ELSE (r.statement_end_offset - r.statement_start_offset) / 2 + 1 END),\n        CHAR(13), N' '), CHAR(10), N' '), 300)                          AS sql_text\nFROM involved AS i\nINNER JOIN sys.dm_exec_sessions AS s ON s.session_id = i.session_id\nLEFT JOIN sys.dm_exec_requests AS r ON r.session_id = s.session_id\nOUTER APPLY sys.dm_exec_sql_text(COALESCE(r.sql_handle, s.most_recent_sql_handle)) AS t\nORDER BY CASE WHEN EXISTS (SELECT 1 FROM blocked AS b WHERE b.blocking_session_id = s.session_id)\n                   AND NOT EXISTS (SELECT 1 FROM blocked AS b WHERE b.session_id = s.session_id)\n              THEN 0 ELSE 1 END,\n         r.wait_time DESC;\n",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true,
+            "inspect": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "role"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "HEAD BLOCKER": {
+                        "color": "red",
+                        "index": 0
+                      },
+                      "blocked": {
+                        "color": "orange",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false,
+          "reducer": [
+            "sum"
+          ],
+          "fields": ""
+        }
+      }
+    },
+    {
+      "id": 102,
+      "type": "row",
+      "title": "Security & Critical Errors",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 23
+      }
+    },
+    {
+      "id": 10,
+      "type": "table",
+      "title": "Failed Logins (18456 / 18452 \u2014 dba_observability_audit XE)",
+      "description": "Captures SQL Auth and domain failed logins with client host, app, state, and message from the 4 MB dba_observability_audit ring-buffer XE session (least-privilege via VIEW SERVER STATE).",
+      "datasource": {
+        "type": "mssql",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 24
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "mssql",
+            "uid": "${ds}"
+          },
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true,
+          "rawSql": "SET NOCOUNT ON;\n;WITH xe AS (\n    SELECT CAST(t.target_data AS xml) AS target_xml\n    FROM sys.dm_xe_sessions AS s\n    INNER JOIN sys.dm_xe_session_targets AS t\n            ON t.event_session_address = s.address\n    WHERE s.name = N'dba_observability_audit'\n      AND t.target_name = N'ring_buffer'\n)\nSELECT TOP (100)\n    n.ev.value('(@timestamp)[1]', 'datetime2')                           AS event_time_utc,\n    n.ev.value('(data[@name=\"error_number\"]/value)[1]', 'int')           AS error_number,\n    n.ev.value('(data[@name=\"state\"]/value)[1]', 'int')                  AS state,\n    COALESCE(n.ev.value('(action[@name=\"client_hostname\"]/value)[1]', 'nvarchar(128)'), N'') AS client_host,\n    COALESCE(n.ev.value('(action[@name=\"client_app_name\"]/value)[1]', 'nvarchar(128)'), N'') AS client_app,\n    n.ev.value('(data[@name=\"message\"]/value)[1]', 'nvarchar(1000)')     AS message\nFROM xe\nCROSS APPLY xe.target_xml.nodes('/RingBufferTarget/event[@name=\"error_reported\"]') AS n(ev)\nWHERE n.ev.value('(data[@name=\"error_number\"]/value)[1]', 'int') IN (18456, 18452)\nORDER BY event_time_utc DESC;",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true,
+            "inspect": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "error_number"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false,
+          "reducer": [
+            "sum"
+          ],
+          "fields": ""
+        }
+      }
+    },
+    {
+      "id": 11,
+      "type": "table",
+      "title": "Important Error Events (Sev 17+ & 823/824/825/9002/1105/701/1205)",
+      "description": "Captures critical SQL Server errors from the dba_observability_audit ring-buffer XE session without needing sysadmin or xp_readerrorlog.",
+      "datasource": {
+        "type": "mssql",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 24
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "mssql",
+            "uid": "${ds}"
+          },
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true,
+          "rawSql": "SET NOCOUNT ON;\n;WITH xe AS (\n    SELECT CAST(t.target_data AS xml) AS target_xml\n    FROM sys.dm_xe_sessions AS s\n    INNER JOIN sys.dm_xe_session_targets AS t\n            ON t.event_session_address = s.address\n    WHERE s.name = N'dba_observability_audit'\n      AND t.target_name = N'ring_buffer'\n)\nSELECT TOP (100)\n    n.ev.value('(@timestamp)[1]', 'datetime2')                           AS event_time_utc,\n    n.ev.value('(data[@name=\"error_number\"]/value)[1]', 'int')           AS error_number,\n    n.ev.value('(data[@name=\"severity\"]/value)[1]', 'int')               AS severity,\n    n.ev.value('(data[@name=\"state\"]/value)[1]', 'int')                  AS state,\n    COALESCE(n.ev.value('(action[@name=\"database_name\"]/value)[1]', 'nvarchar(128)'), N'') AS database_name,\n    n.ev.value('(data[@name=\"message\"]/value)[1]', 'nvarchar(1000)')     AS message\nFROM xe\nCROSS APPLY xe.target_xml.nodes('/RingBufferTarget/event[@name=\"error_reported\"]') AS n(ev)\nWHERE n.ev.value('(data[@name=\"error_number\"]/value)[1]', 'int') NOT IN (18456, 18452)\nORDER BY event_time_utc DESC;",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true,
+            "inspect": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "severity"
+            },
+            "properties": [
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "orange",
+                      "value": null
+                    },
+                    {
+                      "color": "red",
+                      "value": 20
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false,
+          "reducer": [
+            "sum"
+          ],
+          "fields": ""
+        }
+      }
+    },
+    {
+      "id": 103,
+      "type": "row",
+      "title": "Agent Jobs & Backups",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 33
+      }
+    },
+    {
+      "id": 12,
+      "type": "table",
+      "title": "Backup Freshness & Compliance",
+      "description": "Last full, differential and log backup per database from msdb.dbo.backupset (copy-only ignored). 99999 hours = never backed up. Log backup age is blank for SIMPLE recovery. Backup times are local server time. On an AG secondary, msdb history is the secondary's own, so check the primary.",
+      "datasource": {
+        "type": "mssql",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 34
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "mssql",
+            "uid": "${ds}"
+          },
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true,
+          "rawSql": "-- Backup freshness per database. Needs SELECT on msdb.dbo.backupset.\n-- Copy-only backups are ignored. backup_finish_date is local server time.\n;WITH b AS (\n    SELECT bs.database_name,\n           MAX(CASE WHEN bs.type = 'D' THEN bs.backup_finish_date END) AS last_full,\n           MAX(CASE WHEN bs.type = 'I' THEN bs.backup_finish_date END) AS last_diff,\n           MAX(CASE WHEN bs.type = 'L' THEN bs.backup_finish_date END) AS last_log\n    FROM msdb.dbo.backupset AS bs\n    WHERE ISNULL(bs.is_copy_only, 0) = 0\n    GROUP BY bs.database_name\n)\nSELECT\n    d.name                                                   AS [database],\n    d.state_desc,\n    d.recovery_model_desc                                    AS recovery_model,\n    b.last_full,\n    COALESCE(DATEDIFF(hour, b.last_full, GETDATE()), 99999)   AS hours_since_full,\n    b.last_diff,\n    DATEDIFF(hour, b.last_diff, GETDATE())                   AS hours_since_diff,\n    b.last_log,\n    CASE WHEN d.recovery_model_desc = N'SIMPLE' THEN NULL\n         ELSE COALESCE(DATEDIFF(hour, b.last_log, GETDATE()), 99999) END AS hours_since_log,\n    CASE\n        WHEN b.last_full IS NULL THEN N'NEVER BACKED UP'\n        WHEN DATEDIFF(hour, b.last_full, GETDATE()) > 168 THEN N'Full backup older than 7 days'\n        WHEN d.recovery_model_desc <> N'SIMPLE'\n             AND COALESCE(DATEDIFF(hour, b.last_log, GETDATE()), 99999) > 24 THEN N'Log backup older than 24 hours'\n        ELSE N'OK'\n    END AS status\nFROM sys.databases AS d\nLEFT JOIN b ON b.database_name = d.name\nWHERE d.database_id <> 2\nORDER BY CASE WHEN b.last_full IS NULL THEN 0 ELSE 1 END,\n         COALESCE(DATEDIFF(hour, b.last_full, GETDATE()), 99999) DESC,\n         d.name;\n",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true,
+            "inspect": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "hours_since_full"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "h"
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 24
+                    },
+                    {
+                      "color": "red",
+                      "value": 168
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "hours_since_log"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "h"
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 24
+                    },
+                    {
+                      "color": "red",
+                      "value": 168
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "status"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "basic"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "OK": {
+                        "color": "green",
+                        "index": 0
+                      },
+                      "NEVER BACKED UP": {
+                        "color": "red",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false,
+          "reducer": [
+            "sum"
+          ],
+          "fields": ""
+        }
+      }
+    },
+    {
+      "id": 13,
+      "type": "table",
+      "title": "Recent Failed & Running SQL Agent Jobs",
+      "description": "SQL Agent jobs running now, plus job outcomes that Failed, were Retried or were Canceled within the dashboard time range. Duration is hh:mm:ss. Times are local server time.",
+      "datasource": {
+        "type": "mssql",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 34
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "mssql",
+            "uid": "${ds}"
+          },
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true,
+          "rawSql": "-- Recent failed SQL Agent job outcomes and jobs running now.\n-- Needs SQLAgentReaderRole in msdb. Job history times are local server time.\n-- The dashboard time range arrives in UTC and is shifted to local server time.\nDECLARE @offset int = DATEDIFF(minute, GETUTCDATE(), GETDATE());\nDECLARE @from datetime = DATEADD(minute, @offset, CAST($__timeFrom() AS datetime2(0)));\nDECLARE @to   datetime = DATEADD(minute, @offset, CAST($__timeTo() AS datetime2(0)));\n\n;WITH hist AS (\n    SELECT j.name AS job_name,\n           h.step_id,\n           h.step_name,\n           h.run_status,\n           DATETIMEFROMPARTS(h.run_date / 10000, (h.run_date / 100) % 100, h.run_date % 100,\n                             h.run_time / 10000, (h.run_time / 100) % 100, h.run_time % 100, 0) AS run_at,\n           h.run_duration,\n           h.message\n    FROM msdb.dbo.sysjobhistory AS h\n    INNER JOIN msdb.dbo.sysjobs AS j ON j.job_id = h.job_id\n    WHERE h.step_id = 0\n      AND h.run_status IN (0, 2, 3)\n      AND h.run_date > 0\n),\nrunning AS (\n    SELECT j.name AS job_name,\n           a.start_execution_date,\n           a.last_executed_step_id\n    FROM msdb.dbo.sysjobactivity AS a\n    INNER JOIN msdb.dbo.sysjobs AS j ON j.job_id = a.job_id\n    WHERE a.session_id = (SELECT MAX(s.session_id) FROM msdb.dbo.syssessions AS s)\n      AND a.start_execution_date IS NOT NULL\n      AND a.stop_execution_date IS NULL\n)\nSELECT TOP (100) *\nFROM (\n    SELECT N'Running' AS status,\n           r.job_name,\n           r.last_executed_step_id AS step_id,\n           CAST(NULL AS nvarchar(128)) AS step_name,\n           r.start_execution_date AS run_at,\n           CONVERT(varchar(12), DATEADD(second, DATEDIFF(second, r.start_execution_date, GETDATE()), 0), 108) AS duration,\n           N'' AS message\n    FROM running AS r\n    UNION ALL\n    SELECT CASE h.run_status WHEN 0 THEN N'Failed' WHEN 2 THEN N'Retry' ELSE N'Canceled' END,\n           h.job_name,\n           h.step_id,\n           h.step_name,\n           h.run_at,\n           STUFF(STUFF(RIGHT('000000' + CAST(h.run_duration AS varchar(6)), 6), 3, 0, ':'), 6, 0, ':'),\n           LEFT(REPLACE(REPLACE(h.message, CHAR(13), N' '), CHAR(10), N' '), 300)\n    FROM hist AS h\n    WHERE h.run_at >= @from AND h.run_at <= @to\n) AS x\nORDER BY CASE WHEN x.status = N'Running' THEN 0 ELSE 1 END, x.run_at DESC;\n",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true,
+            "inspect": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "status"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "Running": {
+                        "color": "blue",
+                        "index": 0
+                      },
+                      "Failed": {
+                        "color": "red",
+                        "index": 1
+                      },
+                      "Retry": {
+                        "color": "orange",
+                        "index": 2
+                      },
+                      "Canceled": {
+                        "color": "orange",
+                        "index": 3
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false,
+          "reducer": [
+            "sum"
+          ],
+          "fields": ""
+        }
+      }
+    },
+    {
+      "id": 104,
+      "type": "row",
+      "title": "Memory & Config Drift",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 43
+      }
+    },
+    {
+      "id": 14,
+      "type": "timeseries",
+      "title": "Memory Clerks Breakdown (MB)",
+      "description": "Top 8 memory clerks by size, stacked. Buffer pool, plan cache (SQLCP / OBJCP) and query execution reservations (MEMORYCLERK_SQLQERESERVATIONS) are the usual big ones.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 44
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "mssql_memory_clerk_mb{target=~\"$target\"}",
+          "legendFormat": "{{target}} {{clerk}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 60,
+            "showPoints": "never",
+            "spanNulls": true,
+            "axisPlacement": "auto",
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
+          },
+          "min": 0,
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "showLegend": true,
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 15,
+      "type": "table",
+      "title": "Database Config Drift & Health Check",
+      "description": "Every database, with issues first: not ONLINE, AUTO_CLOSE, AUTO_SHRINK, or PAGE_VERIFY other than CHECKSUM.",
+      "datasource": {
+        "type": "mssql",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 44
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "mssql",
+            "uid": "${ds}"
+          },
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true,
+          "rawSql": "-- Configuration drift and health for every database.\nSELECT\n    d.name AS [database],\n    d.state_desc,\n    d.recovery_model_desc AS recovery_model,\n    d.page_verify_option_desc AS page_verify,\n    d.is_auto_close_on AS auto_close,\n    d.is_auto_shrink_on AS auto_shrink,\n    d.is_read_only,\n    d.log_reuse_wait_desc AS log_reuse_wait,\n    STUFF(\n        CASE WHEN d.state <> 0 THEN N', NOT ONLINE' ELSE N'' END\n      + CASE WHEN d.is_auto_close_on = 1 THEN N', AUTO_CLOSE' ELSE N'' END\n      + CASE WHEN d.is_auto_shrink_on = 1 THEN N', AUTO_SHRINK' ELSE N'' END\n      + CASE WHEN d.page_verify_option_desc <> N'CHECKSUM' THEN N', PAGE_VERIFY ' + d.page_verify_option_desc ELSE N'' END,\n      1, 2, N'') AS issues\nFROM sys.databases AS d\nORDER BY CASE WHEN d.state <> 0 OR d.is_auto_close_on = 1 OR d.is_auto_shrink_on = 1\n                   OR d.page_verify_option_desc <> N'CHECKSUM' THEN 0 ELSE 1 END,\n         d.name;\n",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true,
+            "inspect": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "issues"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "state_desc"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "ONLINE": {
+                        "color": "green",
+                        "index": 0
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "state_desc"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false,
+          "reducer": [
+            "sum"
+          ],
+          "fields": ""
+        }
+      }
+    }
+  ]
+}

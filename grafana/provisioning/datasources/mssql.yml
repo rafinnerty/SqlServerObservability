@@ -1,0 +1,42 @@
+# Direct Microsoft SQL Server datasources for the Query Store drill-down dashboard.
+# Grafana expands ${SQL_EXPORTER_PASSWORD} from the container environment (.env).
+#
+# encrypt 'true'      = encrypt the whole connection
+# tlsSkipVerify true  = do not validate the server certificate (self-signed lab certs),
+#                       the same as TrustServerCertificate=true
+apiVersion: 1
+
+datasources:
+  - name: SQL Server - sql1
+    type: mssql
+    uid: mssql-sql1
+    access: proxy
+    url: 10.0.0.11:1433
+    user: sql_exporter_mon
+    editable: true
+    jsonData:
+      database: master
+      encrypt: 'true'
+      tlsSkipVerify: true
+      maxOpenConns: 5
+      maxIdleConns: 2
+      connMaxLifetime: 14400
+    secureJsonData:
+      password: "${SQL_EXPORTER_PASSWORD}"
+
+  - name: SQL Server - sql2
+    type: mssql
+    uid: mssql-sql2
+    access: proxy
+    url: 10.0.0.12:1433
+    user: sql_exporter_mon
+    editable: true
+    jsonData:
+      database: master
+      encrypt: 'true'
+      tlsSkipVerify: true
+      maxOpenConns: 5
+      maxIdleConns: 2
+      connMaxLifetime: 14400
+    secureJsonData:
+      password: "${SQL_EXPORTER_PASSWORD}"

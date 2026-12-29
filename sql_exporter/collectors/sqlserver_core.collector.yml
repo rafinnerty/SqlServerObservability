@@ -1,0 +1,213 @@
+# Core SQL Server metrics for the lab (sql1, sql2, availability group AG_Lab).
+#
+# Required permissions for the monitoring login (see scripts/create-monitoring-login.sql):
+#   GRANT CONNECT SQL, VIEW SERVER STATE, VIEW ANY DEFINITION
+#
+# All queries read DMVs only, so the overhead per 15s scrape is small.
+# Cumulative values are exposed as counters (names end in _total) so Grafana can use rate().
+collector_name: sqlserver_core
+
+metrics:
+  # Answers 1 whenever SQL Server answers this query. sql_exporter also exports
+  # its own automatic "up" metric per target (0 when the ping fails).
+  - metric_name: mssql_instance_up
+    type: gauge
+    help: '1 if the collector query ran successfully on this SQL Server instance.'
+    values: [is_up]
+    query: |
+      SELECT CAST(1 AS int) AS is_up
+
+  - metric_name: mssql_user_connections
+    type: gauge
+    help: 'Number of user connections (SQLServer:General Statistics, User Connections).'
+    values: [cntr_value]
+    query: |
+      SELECT cntr_value
+      FROM sys.dm_os_performance_counters
+      WHERE object_name LIKE '%General Statistics%'
+        AND counter_name = 'User Connections'
+
+  # Despite the "/sec" in the counter name, cntr_value is a cumulative count.
+  - metric_name: mssql_batch_requests_total
+    type: counter
+    help: 'Cumulative number of SQL batch requests received (SQLServer:SQL Statistics, Batch Requests/sec).'
+    values: [cntr_value]
+    query: |
+      SELECT cntr_value
+      FROM sys.dm_os_performance_counters
+      WHERE object_name LIKE '%SQL Statistics%'
+        AND counter_name = 'Batch Requests/sec'
+
+  # Lowest PLE across NUMA nodes, which is the conservative figure.
+  - metric_name: mssql_page_life_expectancy_seconds
+    type: gauge
+    help: 'Lowest Page Life Expectancy in seconds across buffer pool nodes.'
+    values: [ple]
+    query: |
+      SELECT MIN(cntr_value) AS ple
+      FROM sys.dm_os_performance_counters
+      WHERE object_name LIKE '%Buffer Manager%'
+        AND counter_name = 'Page life expectancy'
+
+  # The raw "Buffer cache hit ratio" counter is a numerator and must be divided
+  # by "Buffer cache hit ratio base". Summed across nodes, scaled to 0-100.
+  - metric_name: mssql_buffer_cache_hit_ratio
+    type: gauge
+    help: 'Buffer cache hit ratio as a percentage (0-100).'
+    values: [hit_ratio]
+    query: |
+      SELECT CAST(100.0 * SUM(CASE WHEN counter_name = 'Buffer cache hit ratio' THEN cntr_value ELSE 0 END)
+                  / NULLIF(SUM(CASE WHEN counter_name = 'Buffer cache hit ratio base' THEN cntr_value ELSE 0 END), 0)
+                  AS float) AS hit_ratio
+      FROM sys.dm_os_performance_counters
+      WHERE object_name LIKE '%Buffer Manager%'
+        AND counter_name IN ('Buffer cache hit ratio', 'Buffer cache hit ratio base')
+
+  # Cumulative waits since service start (or last DBCC SQLPERF clear), benign
+  # background waits removed. Label: wait_type.
+  - metric_name: mssql_wait_time_ms_total
+    type: counter
+    help: 'Cumulative wait time in milliseconds by wait_type, excluding benign waits.'
+    key_labels:
+      - wait_type
+    values: [wait_time_ms]
+    query_ref: wait_stats
+
+  - metric_name: mssql_signal_wait_time_ms_total
+    type: counter
+    help: 'Cumulative signal wait time in milliseconds by wait_type (time runnable threads waited for a CPU).'
+    key_labels:
+      - wait_type
+    values: [signal_wait_time_ms]
+    query_ref: wait_stats
+
+  # File stats aggregated per database and file type (ROWS = data, LOG = log).
+  - metric_name: mssql_io_stall_read_ms_total
+    type: counter
+    help: 'Cumulative read stall time in milliseconds, per database and file type.'
+    key_labels:
+      - db
+      - file_type
+    values: [io_stall_read_ms]
+    query_ref: io_file_stats
+
+  - metric_name: mssql_io_stall_write_ms_total
+    type: counter
+    help: 'Cumulative write stall time in milliseconds, per database and file type.'
+    key_labels:
+      - db
+      - file_type
+    values: [io_stall_write_ms]
+    query_ref: io_file_stats
+
+  - metric_name: mssql_io_reads_total
+    type: counter
+    help: 'Cumulative number of reads, per database and file type.'
+    key_labels:
+      - db
+      - file_type
+    values: [num_of_reads]
+    query_ref: io_file_stats
+
+  - metric_name: mssql_io_writes_total
+    type: counter
+    help: 'Cumulative number of writes, per database and file type.'
+    key_labels:
+      - db
+      - file_type
+    values: [num_of_writes]
+    query_ref: io_file_stats
+
+  # Always On. Returns no rows (not an error) when the instance has no
+  # availability group. Every replica reports the queue sizes of every replica
+  # it knows about, so the same database/replica pair can appear from both
+  # sql1 and sql2; the dashboard takes max() to avoid double counting.
+  - metric_name: mssql_ag_log_send_queue_kb
+    type: gauge
+    help: 'Always On log send queue in KB, per availability group, replica and database.'
+    key_labels:
+      - ag_name
+      - replica
+      - db
+    values: [log_send_queue_kb]
+    query_ref: ag_queues
+
+  - metric_name: mssql_ag_redo_queue_kb
+    type: gauge
+    help: 'Always On redo queue in KB, per availability group, replica and database.'
+    key_labels:
+      - ag_name
+      - replica
+      - db
+    values: [redo_queue_kb]
+    query_ref: ag_queues
+
+queries:
+  - query_name: wait_stats
+    query: |
+      SELECT
+          wait_type,
+          CAST(wait_time_ms AS bigint)        AS wait_time_ms,
+          CAST(signal_wait_time_ms AS bigint) AS signal_wait_time_ms
+      FROM sys.dm_os_wait_stats
+      WHERE waiting_tasks_count > 0
+        AND wait_type NOT IN (
+          N'BROKER_EVENTHANDLER', N'BROKER_RECEIVE_WAITFOR', N'BROKER_TASK_STOP',
+          N'BROKER_TO_FLUSH', N'BROKER_TRANSMITTER', N'CHECKPOINT_QUEUE',
+          N'CHKPT', N'CLR_AUTO_EVENT', N'CLR_MANUAL_EVENT', N'CLR_SEMAPHORE',
+          N'DBMIRROR_DBM_EVENT', N'DBMIRROR_EVENTS_QUEUE', N'DBMIRROR_WORKER_QUEUE',
+          N'DBMIRRORING_CMD', N'DIRTY_PAGE_POLL', N'DISPATCHER_QUEUE_SEMAPHORE',
+          N'EXECSYNC', N'FSAGENT', N'FT_IFTS_SCHEDULER_IDLE_WAIT', N'FT_IFTSHC_MUTEX',
+          N'HADR_CLUSAPI_CALL', N'HADR_FILESTREAM_IOMGR_IOCOMPLETION',
+          N'HADR_LOGCAPTURE_WAIT', N'HADR_NOTIFICATION_DEQUEUE', N'HADR_TIMER_TASK',
+          N'HADR_WORK_QUEUE', N'KSOURCE_WAKEUP', N'LAZYWRITER_SLEEP', N'LOGMGR_QUEUE',
+          N'MEMORY_ALLOCATION_EXT', N'ONDEMAND_TASK_QUEUE',
+          N'PREEMPTIVE_XE_GETTARGETSTATE', N'PVS_PREALLOCATE',
+          N'PWAIT_ALL_COMPONENTS_INITIALIZED', N'PWAIT_DIRECTLOGCONSUMER_GETNEXT',
+          N'QDS_PERSIST_TASK_MAIN_LOOP_SLEEP', N'QDS_ASYNC_QUEUE',
+          N'QDS_CLEANUP_STALE_QUERIES_TASK_MAIN_LOOP_SLEEP', N'QDS_SHUTDOWN_QUEUE',
+          N'REDO_THREAD_PENDING_WORK', N'REQUEST_FOR_DEADLOCK_SEARCH', N'RESOURCE_QUEUE',
+          N'SERVER_IDLE_CHECK', N'SLEEP_BPOOL_FLUSH', N'SLEEP_DBSTARTUP',
+          N'SLEEP_DCOMSTARTUP', N'SLEEP_MASTERDBREADY', N'SLEEP_MASTERMDREADY',
+          N'SLEEP_MASTERUPGRADED', N'SLEEP_MSDBSTARTUP', N'SLEEP_SYSTEMTASK',
+          N'SLEEP_TASK', N'SLEEP_TEMPDBSTARTUP', N'SNI_HTTP_ACCEPT',
+          N'SOS_WORK_DISPATCHER', N'SP_SERVER_DIAGNOSTICS_SLEEP',
+          N'SQLTRACE_BUFFER_FLUSH', N'SQLTRACE_INCREMENTAL_FLUSH_SLEEP',
+          N'SQLTRACE_WAIT_ENTRIES', N'WAIT_FOR_RESULTS', N'WAITFOR',
+          N'WAIT_XTP_OFFLINE_CKPT_NEW_LOG', N'WAIT_XTP_CKPT_CLOSE',
+          N'XE_DISPATCHER_JOIN', N'XE_DISPATCHER_WAIT', N'XE_TIMER_EVENT',
+          N'PARALLEL_REDO_DRAIN_WORKER', N'PARALLEL_REDO_LOG_CACHE', N'PARALLEL_REDO_TRAN_LIST',
+          N'PARALLEL_REDO_WORKER_WAIT_WORK', N'PREEMPTIVE_XE_CALLBACKEXECUTE',
+          N'PREEMPTIVE_XE_SESSIONCOMMIT', N'UCS_SESSION_REGISTRATION',
+          N'VDI_CLIENT_OTHER', N'XE_BUFFERMGR_ALLPROCESSED_EVENT'
+        )
+        AND wait_type NOT LIKE N'SLEEP[_]%'
+
+  - query_name: io_file_stats
+    query: |
+      SELECT
+          DB_NAME(vfs.database_id) AS db,
+          mf.type_desc             AS file_type,
+          SUM(vfs.io_stall_read_ms)  AS io_stall_read_ms,
+          SUM(vfs.io_stall_write_ms) AS io_stall_write_ms,
+          SUM(vfs.num_of_reads)      AS num_of_reads,
+          SUM(vfs.num_of_writes)     AS num_of_writes
+      FROM sys.dm_io_virtual_file_stats(NULL, NULL) AS vfs
+      INNER JOIN sys.master_files AS mf
+          ON mf.database_id = vfs.database_id
+         AND mf.file_id = vfs.file_id
+      GROUP BY vfs.database_id, mf.type_desc
+
+  - query_name: ag_queues
+    query: |
+      SELECT
+          ag.name                  AS ag_name,
+          ar.replica_server_name   AS replica,
+          COALESCE(DB_NAME(drs.database_id), CONVERT(nvarchar(128), drs.database_id)) AS db,
+          CAST(ISNULL(drs.log_send_queue_size, 0) AS bigint) AS log_send_queue_kb,
+          CAST(ISNULL(drs.redo_queue_size, 0) AS bigint)     AS redo_queue_kb
+      FROM sys.dm_hadr_database_replica_states AS drs
+      INNER JOIN sys.availability_replicas AS ar
+          ON ar.replica_id = drs.replica_id
+      INNER JOIN sys.availability_groups AS ag
+          ON ag.group_id = drs.group_id

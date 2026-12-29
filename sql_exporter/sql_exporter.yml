@@ -1,0 +1,29 @@
+# sql_exporter configuration (burningalchemist/sql_exporter 0.25.x, multi-target "jobs" mode)
+#
+# The password placeholder __SQL_EXPORTER_PASSWORD__ is replaced at container
+# start by docker-entrypoint.sh with the URL-encoded value of
+# SQL_EXPORTER_PASSWORD from .env. sql_exporter itself does not expand
+# environment variables inside this file.
+global:
+  scrape_timeout: 10s
+  scrape_timeout_offset: 500ms
+  min_interval: 0s
+  max_connections: 3
+  max_idle_connections: 3
+  max_connection_lifetime: 5m
+
+jobs:
+  - job_name: sqlserver
+    collectors: [sqlserver_core, sqlserver_storage, sqlserver_ops]
+    enable_ping: true
+    static_configs:
+      - targets:
+          # DSN format: sqlserver://user:password@host:port?database=...&encrypt=...&trustservercertificate=...
+          # Parameter names are case-insensitive in go-mssqldb (TrustServerCertificate == trustservercertificate).
+          sql1: 'sqlserver://sql_exporter_mon:__SQL_EXPORTER_PASSWORD__@10.0.0.11:1433?database=master&encrypt=true&trustservercertificate=true&app+name=sql_exporter'
+          sql2: 'sqlserver://sql_exporter_mon:__SQL_EXPORTER_PASSWORD__@10.0.0.12:1433?database=master&encrypt=true&trustservercertificate=true&app+name=sql_exporter'
+
+# Absolute path: the runtime config is written to /tmp, and relative collector
+# globs are resolved against the directory of the config file.
+collector_files:
+  - /etc/sql_exporter/collectors/*.collector.yml

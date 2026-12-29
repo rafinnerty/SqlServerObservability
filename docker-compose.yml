@@ -1,0 +1,82 @@
+# SQL Server observability stack: sql_exporter -> Prometheus -> Grafana,
+# plus plan-bridge, which opens Query Store plans in plan_visualizer_v4.html.
+# Start from this folder:  docker compose up -d --build
+name: sql-observability
+
+services:
+  sql_exporter:
+    image: burningalchemist/sql_exporter:latest
+    container_name: sql_exporter
+    restart: unless-stopped
+    # sql_exporter does not expand ${VAR} inside its YAML, so a tiny BusyBox
+    # entrypoint writes the password from the environment into a runtime copy
+    # of the config (in /tmp) and then starts the exporter.
+    entrypoint: ["/bin/sh", "/etc/sql_exporter/docker-entrypoint.sh"]
+    env_file:
+      - .env
+    ports:
+      - "9399:9399"
+    volumes:
+      - ./sql_exporter:/etc/sql_exporter:ro
+    networks:
+      - monitoring
+
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: prometheus
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=30d
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    depends_on:
+      - sql_exporter
+    networks:
+      - monitoring
+
+  grafana:
+    image: grafana/grafana-oss:latest
+    container_name: grafana
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      # Used by grafana/provisioning/datasources/mssql.yml (${SQL_EXPORTER_PASSWORD}).
+      # env_file already loads it from .env; listed here so the dependency is visible.
+      SQL_EXPORTER_PASSWORD: "${SQL_EXPORTER_PASSWORD}"
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    depends_on:
+      - prometheus
+    networks:
+      - monitoring
+
+  plan-bridge:
+    build: ./plan-bridge
+    image: sql-observability-plan-bridge:local
+    container_name: plan-bridge
+    restart: unless-stopped
+    env_file:
+      - .env
+    ports:
+      - "8080:8080"
+    networks:
+      - monitoring
+
+networks:
+  monitoring:
+    driver: bridge
+
+volumes:
+  prometheus-data:
+  grafana-data:
