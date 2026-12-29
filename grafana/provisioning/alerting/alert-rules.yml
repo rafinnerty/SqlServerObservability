@@ -1,0 +1,496 @@
+# Grafana Unified Alerting rules for the SQL Server observability stack.
+# Loaded automatically at startup from /etc/grafana/provisioning/alerting.
+#
+# Every rule is: A = Prometheus instant query (sql_exporter metrics), C = threshold on A.
+# Templates use .Labels / .Values instead of $labels / $values because Grafana
+# expands $VARIABLES from the environment in provisioning files.
+# Provisioned rules are read-only in the UI; edit this file and restart Grafana
+# (docker compose restart grafana) to change thresholds.
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: sql-server-availability
+    folder: SQL Server Alerts
+    interval: 1m
+    rules:
+      - uid: sqlobs-instance-down
+        title: "SQL Server instance down"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource:
+                type: prometheus
+                uid: prometheus
+              editorMode: code
+              expr: "min by (target) (up{target!=\"\"})"
+              instant: true
+              range: false
+              intervalMs: 15000
+              maxDataPoints: 43200
+              legendFormat: ""
+          - refId: C
+            relativeTimeRange:
+              from: 0
+              to: 0
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              datasource:
+                type: __expr__
+                uid: __expr__
+              conditions:
+                - evaluator:
+                    type: lt
+                    params: [1]
+        noDataState: Alerting
+        execErrState: Error
+        for: 1m
+        isPaused: false
+        labels:
+          severity: critical
+          stack: sql-observability
+        annotations:
+          summary: "SQL Server {{ .Labels.target }} is not answering sql_exporter"
+          description: "sql_exporter could not connect to or query {{ .Labels.target }} (up = 0). Check the SQL Server service, network path from Docker (10.0.0.0/24) and the sql_exporter_mon login. NoData also alerts, because a stopped exporter reports nothing."
+      - uid: sqlobs-ag-queue-spike
+        title: "Always On send / redo queue spike"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource:
+                type: prometheus
+                uid: prometheus
+              editorMode: code
+              expr: "label_replace(max by (ag_name, replica, db) (mssql_ag_log_send_queue_kb), \"queue\", \"log_send\", \"\", \"\") or label_replace(max by (ag_name, replica, db) (mssql_ag_redo_queue_kb), \"queue\", \"redo\", \"\", \"\")"
+              instant: true
+              range: false
+              intervalMs: 15000
+              maxDataPoints: 43200
+              legendFormat: ""
+          - refId: C
+            relativeTimeRange:
+              from: 0
+              to: 0
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              datasource:
+                type: __expr__
+                uid: __expr__
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [51200]
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        isPaused: false
+        labels:
+          severity: warning
+          stack: sql-observability
+        annotations:
+          summary: "AG {{ .Labels.ag_name }}: {{ .Labels.queue }} queue for {{ .Labels.db }} on {{ .Labels.replica }} is {{ printf \"%.0f\" .Values.A.Value }} KB"
+          description: "The Always On {{ .Labels.queue }} queue has been above 50 MB for 5 minutes. A growing log send queue raises RPO (data at risk); a growing redo queue raises RTO (failover takes longer). Open the Always On tab."
+      - uid: sqlobs-ag-db-not-synchronizing
+        title: "Always On database not synchronizing / suspended"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource:
+                type: prometheus
+                uid: prometheus
+              editorMode: code
+              expr: "max by (ag_name, replica, db) ((mssql_ag_db_sync_state == bool 0) + mssql_ag_db_suspended)"
+              instant: true
+              range: false
+              intervalMs: 15000
+              maxDataPoints: 43200
+              legendFormat: ""
+          - refId: C
+            relativeTimeRange:
+              from: 0
+              to: 0
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              datasource:
+                type: __expr__
+                uid: __expr__
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+        noDataState: OK
+        execErrState: Error
+        for: 2m
+        isPaused: false
+        labels:
+          severity: critical
+          stack: sql-observability
+        annotations:
+          summary: "AG {{ .Labels.ag_name }}: {{ .Labels.db }} on {{ .Labels.replica }} is NOT SYNCHRONIZING or suspended"
+          description: "Data movement for this availability database replica is suspended or not synchronizing, so the secondary is falling behind and is not failover ready. Resume with ALTER DATABASE ... SET HADR RESUME after fixing the cause."
+  - orgId: 1
+    name: sql-server-capacity-reliability
+    folder: SQL Server Alerts
+    interval: 1m
+    rules:
+      - uid: sqlobs-disk-space-low
+        title: "Disk space low (< 15% free)"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource:
+                type: prometheus
+                uid: prometheus
+              editorMode: code
+              expr: "min by (target, volume_mount_point) (100 * mssql_volume_available_bytes / mssql_volume_total_bytes)"
+              instant: true
+              range: false
+              intervalMs: 15000
+              maxDataPoints: 43200
+              legendFormat: ""
+          - refId: C
+            relativeTimeRange:
+              from: 0
+              to: 0
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              datasource:
+                type: __expr__
+                uid: __expr__
+              conditions:
+                - evaluator:
+                    type: lt
+                    params: [15]
+        noDataState: OK
+        execErrState: Error
+        for: 10m
+        isPaused: false
+        labels:
+          severity: warning
+          stack: sql-observability
+        annotations:
+          summary: "{{ .Labels.target }} volume {{ .Labels.volume_mount_point }} has {{ printf \"%.0f\" .Values.A.Value }}% free"
+          description: "An OS volume holding SQL Server database files has less than 15% free space. See the Storage tab for the 30-day forecast and largest files."
+      - uid: sqlobs-backup-overdue
+        title: "Database full backup overdue (> 7 days)"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource:
+                type: prometheus
+                uid: prometheus
+              editorMode: code
+              expr: "max by (target, db) (mssql_backup_age_hours{type=\"D\", db!~\"tempdb|model\"})"
+              instant: true
+              range: false
+              intervalMs: 15000
+              maxDataPoints: 43200
+              legendFormat: ""
+          - refId: C
+            relativeTimeRange:
+              from: 0
+              to: 0
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              datasource:
+                type: __expr__
+                uid: __expr__
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [168]
+        noDataState: OK
+        execErrState: Error
+        for: 15m
+        isPaused: false
+        labels:
+          severity: warning
+          stack: sql-observability
+        annotations:
+          summary: "{{ .Labels.target }}/{{ .Labels.db }}: last full backup {{ printf \"%.0f\" .Values.A.Value }} hours ago"
+          description: "No full backup in msdb.dbo.backupset for more than 7 days (99999 = never backed up). On an AG secondary, backup history lives on the replica that took the backup, so judge AG databases on the primary."
+      - uid: sqlobs-suspect-pages
+        title: "Suspect pages detected"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource:
+                type: prometheus
+                uid: prometheus
+              editorMode: code
+              expr: "max by (target) (mssql_suspect_pages_total)"
+              instant: true
+              range: false
+              intervalMs: 15000
+              maxDataPoints: 43200
+              legendFormat: ""
+          - refId: C
+            relativeTimeRange:
+              from: 0
+              to: 0
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              datasource:
+                type: __expr__
+                uid: __expr__
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        isPaused: false
+        labels:
+          severity: critical
+          stack: sql-observability
+        annotations:
+          summary: "{{ .Labels.target }} has {{ printf \"%.0f\" .Values.A.Value }} row(s) in msdb.dbo.suspect_pages"
+          description: "SQL Server recorded 823/824 corruption (suspect pages). Run DBCC CHECKDB on the affected database, check storage, and consider page restore or AG automatic page repair."
+      - uid: sqlobs-agent-job-failed
+        title: "SQL Agent job failed (24h)"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource:
+                type: prometheus
+                uid: prometheus
+              editorMode: code
+              expr: "max by (target) (mssql_agent_failed_jobs_24h)"
+              instant: true
+              range: false
+              intervalMs: 15000
+              maxDataPoints: 43200
+              legendFormat: ""
+          - refId: C
+            relativeTimeRange:
+              from: 0
+              to: 0
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              datasource:
+                type: __expr__
+                uid: __expr__
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        isPaused: false
+        labels:
+          severity: warning
+          stack: sql-observability
+        annotations:
+          summary: "{{ .Labels.target }}: {{ printf \"%.0f\" .Values.A.Value }} SQL Agent job failure(s) in the last 24 hours"
+          description: "At least one SQL Agent job outcome was Failed in the last 24 hours. See Recent Failed & Running SQL Agent Jobs on the Ops & Deadlocks tab."
+      - uid: sqlobs-deadlock-burst
+        title: "Deadlock burst (>= 3 in 10 min)"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource:
+                type: prometheus
+                uid: prometheus
+              editorMode: code
+              expr: "sum by (target) (increase(mssql_deadlocks_total[10m]))"
+              instant: true
+              range: false
+              intervalMs: 15000
+              maxDataPoints: 43200
+              legendFormat: ""
+          - refId: C
+            relativeTimeRange:
+              from: 0
+              to: 0
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              datasource:
+                type: __expr__
+                uid: __expr__
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [2.5]
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        isPaused: false
+        labels:
+          severity: warning
+          stack: sql-observability
+        annotations:
+          summary: "{{ .Labels.target }}: {{ printf \"%.0f\" .Values.A.Value }} deadlocks in the last 10 minutes"
+          description: "Deadlocks are arriving in a burst. Open the Ops & Deadlocks tab and click Analyze Deadlock for the victim/survivor breakdown and root-cause hints."
+      - uid: sqlobs-long-blocking
+        title: "Long blocking (> 60 s)"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource:
+                type: prometheus
+                uid: prometheus
+              editorMode: code
+              expr: "max by (target) (mssql_max_blocking_seconds)"
+              instant: true
+              range: false
+              intervalMs: 15000
+              maxDataPoints: 43200
+              legendFormat: ""
+          - refId: C
+            relativeTimeRange:
+              from: 0
+              to: 0
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              datasource:
+                type: __expr__
+                uid: __expr__
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [60]
+        noDataState: OK
+        execErrState: Error
+        for: 2m
+        isPaused: false
+        labels:
+          severity: warning
+          stack: sql-observability
+        annotations:
+          summary: "{{ .Labels.target }}: a request has been blocked for {{ printf \"%.0f\" .Values.A.Value }} seconds"
+          description: "A request has waited on a lock for more than a minute. Open the Live Activity tab to see the head blocker and the full blocking chain."
+  - orgId: 1
+    name: sql-server-security
+    folder: SQL Server Alerts
+    interval: 1m
+    rules:
+      - uid: sqlobs-privileged-role-drift
+        title: "Sysadmin / securityadmin membership drift"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 3600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource:
+                type: prometheus
+                uid: prometheus
+              editorMode: code
+              expr: "max by (target) (changes(mssql_sysadmin_members[1h]) + changes(mssql_securityadmin_members[1h]))"
+              instant: true
+              range: false
+              intervalMs: 15000
+              maxDataPoints: 43200
+              legendFormat: ""
+          - refId: C
+            relativeTimeRange:
+              from: 0
+              to: 0
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              datasource:
+                type: __expr__
+                uid: __expr__
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        isPaused: false
+        labels:
+          severity: critical
+          stack: sql-observability
+        annotations:
+          summary: "{{ .Labels.target }}: sysadmin or securityadmin membership changed in the last hour"
+          description: "The number of sysadmin or securityadmin members changed. Confirm the change was approved; the Security tab lists current members and the trend."

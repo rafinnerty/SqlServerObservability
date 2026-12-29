@@ -1,0 +1,10 @@
+# Temporary override used ONLY by tools/capture-screenshots.ps1: gives headless
+# Microsoft Edge read-only (Viewer) access to Grafana so it can render dashboards
+# without a login. The script switches back to the normal login-only config
+# (docker compose up -d grafana) as soon as the screenshots are taken.
+services:
+  grafana:
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: "Viewer"
+      GF_AUTH_ANONYMOUS_ORG_NAME: "Main Org."

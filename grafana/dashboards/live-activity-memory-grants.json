@@ -1,0 +1,1491 @@
+{
+  "uid": "live-activity-memory-grants",
+  "title": "SQL Server Live Activity & Memory Grants",
+  "description": "sp_WhoIsActive-style live activity: running requests, blocking chains, workspace memory grants and TempDB task space, with one-click live plans in plan_visualizer_v4.html (plan-bridge /live-plan).",
+  "tags": [
+    "sql-server",
+    "live",
+    "activity",
+    "memory-grants",
+    "tempdb"
+  ],
+  "timezone": "browser",
+  "editable": true,
+  "graphTooltip": 1,
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "timepicker": {},
+  "fiscalYearStartMonth": 0,
+  "liveNow": false,
+  "weekStart": "",
+  "links": [
+    {
+      "title": "Overview",
+      "type": "link",
+      "url": "/d/sql-server-overview",
+      "icon": "dashboard",
+      "keepTime": true,
+      "includeVars": true,
+      "targetBlank": false,
+      "tooltip": "",
+      "asDropdown": false,
+      "tags": []
+    },
+    {
+      "title": "Live Activity",
+      "type": "link",
+      "url": "/d/live-activity-memory-grants",
+      "icon": "dashboard",
+      "keepTime": true,
+      "includeVars": true,
+      "targetBlank": false,
+      "tooltip": "",
+      "asDropdown": false,
+      "tags": []
+    },
+    {
+      "title": "Query Store",
+      "type": "link",
+      "url": "/d/query-store-drilldown",
+      "icon": "dashboard",
+      "keepTime": true,
+      "includeVars": true,
+      "targetBlank": false,
+      "tooltip": "",
+      "asDropdown": false,
+      "tags": []
+    },
+    {
+      "title": "Index & Stats",
+      "type": "link",
+      "url": "/d/index-statistics-health",
+      "icon": "dashboard",
+      "keepTime": true,
+      "includeVars": true,
+      "targetBlank": false,
+      "tooltip": "",
+      "asDropdown": false,
+      "tags": []
+    },
+    {
+      "title": "Storage",
+      "type": "link",
+      "url": "/d/storage-capacity-trending",
+      "icon": "dashboard",
+      "keepTime": true,
+      "includeVars": true,
+      "targetBlank": false,
+      "tooltip": "",
+      "asDropdown": false,
+      "tags": []
+    },
+    {
+      "title": "Always On",
+      "type": "link",
+      "url": "/d/always-on-ag-deep-dive",
+      "icon": "dashboard",
+      "keepTime": true,
+      "includeVars": true,
+      "targetBlank": false,
+      "tooltip": "",
+      "asDropdown": false,
+      "tags": []
+    },
+    {
+      "title": "Ops & Deadlocks",
+      "type": "link",
+      "url": "/d/ops-security-deadlocks",
+      "icon": "dashboard",
+      "keepTime": true,
+      "includeVars": true,
+      "targetBlank": false,
+      "tooltip": "",
+      "asDropdown": false,
+      "tags": []
+    },
+    {
+      "title": "Security",
+      "type": "link",
+      "url": "/d/security-drift-watch",
+      "icon": "dashboard",
+      "keepTime": true,
+      "includeVars": true,
+      "targetBlank": false,
+      "tooltip": "",
+      "asDropdown": false,
+      "tags": []
+    },
+    {
+      "title": "Alerts",
+      "type": "link",
+      "url": "/alerting/list",
+      "icon": "bolt",
+      "keepTime": false,
+      "includeVars": false,
+      "targetBlank": false,
+      "tooltip": "Provisioned Grafana alert rules",
+      "asDropdown": false,
+      "tags": []
+    },
+    {
+      "title": "Plan Visualizer",
+      "type": "link",
+      "url": "http://localhost:8080/",
+      "icon": "external link",
+      "keepTime": false,
+      "includeVars": false,
+      "targetBlank": true,
+      "tooltip": "plan-bridge: plan_visualizer_v4.html",
+      "asDropdown": false,
+      "tags": []
+    }
+  ],
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "target",
+        "label": "SQL Server (metrics)",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+        },
+        "definition": "label_values(mssql_instance_up, target)",
+        "query": {
+          "qryType": 1,
+          "query": "label_values(mssql_instance_up, target)",
+          "refId": "PrometheusVariableQueryEditor-VariableQuery"
+        },
+        "refresh": 2,
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": true,
+        "sort": 1,
+        "current": {
+          "selected": true,
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "options": [],
+        "hide": 0,
+        "regex": ""
+      },
+      {
+        "name": "ds",
+        "label": "SQL Server (tables)",
+        "type": "datasource",
+        "query": "mssql",
+        "regex": "/^SQL Server - /",
+        "refresh": 1,
+        "current": {},
+        "hide": 0
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "row",
+      "title": "Live KPIs (Prometheus, every 15s)",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Active Requests",
+      "description": "mssql_active_requests: user requests executing now (excluding the exporter).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 1,
+        "w": 5,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "mssql_active_requests{target=~\"$target\"}",
+          "legendFormat": "{{target}}",
+          "instant": true,
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 20
+              },
+              {
+                "color": "red",
+                "value": 50
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "n/a",
+                  "color": "text"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "auto",
+        "justifyMode": "auto",
+        "wideLayout": true,
+        "showPercentChange": false
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Blocked Sessions",
+      "description": "mssql_blocked_sessions",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 5,
+        "y": 1,
+        "w": 5,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "mssql_blocked_sessions{target=~\"$target\"}",
+          "legendFormat": "{{target}}",
+          "instant": true,
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 5
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "n/a",
+                  "color": "text"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "auto",
+        "justifyMode": "auto",
+        "wideLayout": true,
+        "showPercentChange": false
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Pending Memory Grants",
+      "description": "mssql_memory_grants_pending: queries waiting on RESOURCE_SEMAPHORE.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 10,
+        "y": 1,
+        "w": 5,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "mssql_memory_grants_pending{target=~\"$target\"}",
+          "legendFormat": "{{target}}",
+          "instant": true,
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "n/a",
+                  "color": "text"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "auto",
+        "justifyMode": "auto",
+        "wideLayout": true,
+        "showPercentChange": false
+      }
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Granted Workspace Memory",
+      "description": "mssql_memory_grants_granted_mb",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 15,
+        "y": 1,
+        "w": 5,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "mssql_memory_grants_granted_mb{target=~\"$target\"}",
+          "legendFormat": "{{target}}",
+          "instant": true,
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "decmbytes",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "n/a",
+                  "color": "text"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "auto",
+        "justifyMode": "auto",
+        "wideLayout": true,
+        "showPercentChange": false
+      }
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "TempDB Task Space",
+      "description": "sum(mssql_tempdb_task_mb): pages allocated by running tasks.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 20,
+        "y": 1,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "sum by (target) (mssql_tempdb_task_mb{target=~\"$target\"})",
+          "legendFormat": "{{target}}",
+          "instant": true,
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "decmbytes",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "purple",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "n/a",
+                  "color": "text"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "auto",
+        "justifyMode": "auto",
+        "wideLayout": true,
+        "showPercentChange": false
+      }
+    },
+    {
+      "id": 7,
+      "type": "row",
+      "title": "Active Requests (selected SQL Server table datasource)",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 5,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 8,
+      "type": "table",
+      "title": "Active Requests — click Analyze Live Plan",
+      "description": "Every running user request: blocking (blocked_by / head_blocker / blocking_chain), waits, elapsed/CPU/reads, TempDB MB, memory grant requested vs granted vs used, the exact running statement, and a one-click live plan (in-flight actual plan via sys.dm_exec_query_statistics_xml, else the cached plan) in plan_visualizer_v4.html.",
+      "datasource": {
+        "type": "mssql",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 6,
+        "w": 24,
+        "h": 11
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "mssql",
+            "uid": "${ds}"
+          },
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true,
+          "rawSql": "-- Live activity (sp_WhoIsActive style). Needs VIEW SERVER STATE only.\n-- Excludes this Grafana session and background tasks.\nSET NOCOUNT ON;\n;WITH b AS (\n    SELECT r.session_id, r.blocking_session_id\n    FROM sys.dm_exec_requests AS r\n    WHERE r.blocking_session_id > 0 AND r.blocking_session_id <> r.session_id\n),\nchain AS (\n    SELECT b.session_id, b.blocking_session_id AS head_blocker,\n           CAST(CONCAT(b.blocking_session_id, N' > ', b.session_id) AS nvarchar(1000)) AS blocking_chain, 1 AS lvl\n    FROM b\n    WHERE NOT EXISTS (SELECT 1 FROM b AS b2 WHERE b2.session_id = b.blocking_session_id)\n    UNION ALL\n    SELECT b.session_id, c.head_blocker,\n           CAST(CONCAT(c.blocking_chain, N' > ', b.session_id) AS nvarchar(1000)), c.lvl + 1\n    FROM b\n    INNER JOIN chain AS c ON b.blocking_session_id = c.session_id\n    WHERE c.lvl < 32\n),\ntsu AS (\n    SELECT t.session_id, t.request_id,\n           SUM(t.user_objects_alloc_page_count - t.user_objects_dealloc_page_count\n             + t.internal_objects_alloc_page_count - t.internal_objects_dealloc_page_count) AS pages\n    FROM sys.dm_db_task_space_usage AS t\n    GROUP BY t.session_id, t.request_id\n)\nSELECT TOP (200)\n    N'Analyze Live Plan'                                              AS analyze,\n    LOWER(CONVERT(nvarchar(128), SERVERPROPERTY('MachineName')))      AS target_name,\n    r.session_id,\n    NULLIF(r.blocking_session_id, 0)                                  AS blocked_by,\n    c.head_blocker,\n    c.blocking_chain,\n    s.login_name,\n    s.host_name,\n    s.program_name,\n    DB_NAME(r.database_id)                                            AS [database],\n    r.status,\n    r.command,\n    r.wait_type,\n    r.wait_time                                                       AS wait_ms,\n    CAST(r.total_elapsed_time / 1000.0 AS decimal(18, 1))            AS elapsed_s,\n    r.cpu_time                                                        AS cpu_ms,\n    r.logical_reads,\n    r.writes,\n    r.dop,\n    CAST(ISNULL(tsu.pages, 0) * 8 / 1024.0 AS decimal(18, 1))        AS tempdb_mb,\n    CAST(g.requested_memory_kb / 1024.0 AS decimal(18, 1))           AS requested_mb,\n    CAST(g.granted_memory_kb / 1024.0 AS decimal(18, 1))             AS granted_mb,\n    CAST(g.used_memory_kb / 1024.0 AS decimal(18, 1))                AS used_mb,\n    LEFT(REPLACE(REPLACE(SUBSTRING(t.text, (COALESCE(r.statement_start_offset, 0) / 2) + 1,\n        CASE WHEN COALESCE(r.statement_end_offset, -1) = -1 THEN DATALENGTH(t.text)\n             ELSE (r.statement_end_offset - r.statement_start_offset) / 2 + 1 END),\n        CHAR(13), N' '), CHAR(10), N' '), 4000)                                                  AS statement,\n    CONVERT(varchar(130), r.plan_handle, 1)                           AS plan_handle\nFROM sys.dm_exec_requests AS r\nINNER JOIN sys.dm_exec_sessions AS s ON s.session_id = r.session_id\nLEFT JOIN chain AS c ON c.session_id = r.session_id\nLEFT JOIN tsu ON tsu.session_id = r.session_id AND tsu.request_id = r.request_id\nLEFT JOIN sys.dm_exec_query_memory_grants AS g ON g.session_id = r.session_id AND g.request_id = r.request_id\nOUTER APPLY sys.dm_exec_sql_text(r.sql_handle) AS t\nWHERE s.is_user_process = 1\n  AND r.session_id <> @@SPID\nORDER BY CASE WHEN r.blocking_session_id > 0 THEN 0 ELSE 1 END, r.total_elapsed_time DESC\nOPTION (MAXRECURSION 32);\n",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true,
+            "inspect": true,
+            "cellOptions": {
+              "type": "auto"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "analyze"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Open the live plan in plan_visualizer_v4",
+                    "url": "http://localhost:8080/live-plan?target=${__data.fields.target_name}&session_id=${__data.fields.session_id}&plan_handle=${__data.fields.plan_handle}",
+                    "targetBlank": true
+                  }
+                ]
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "session_id"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Open the live plan in plan_visualizer_v4",
+                    "url": "http://localhost:8080/live-plan?target=${__data.fields.target_name}&session_id=${__data.fields.session_id}&plan_handle=${__data.fields.plan_handle}",
+                    "targetBlank": true
+                  }
+                ]
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "blocked_by"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "transparent",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 1
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "head_blocker"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "statement"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 520
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "plan_handle"
+            },
+            "properties": [
+              {
+                "id": "custom.hidden",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "target_name"
+            },
+            "properties": [
+              {
+                "id": "custom.hidden",
+                "value": true
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false,
+          "reducer": [
+            "sum"
+          ],
+          "fields": ""
+        },
+        "sortBy": []
+      }
+    },
+    {
+      "id": 9,
+      "type": "table",
+      "title": "Blocking Chain — Head Blockers",
+      "description": "Sessions at the top of a blocking tree (recursive CTE over sys.dm_exec_requests): how many sessions they block, chain depth, longest wait, and their last SQL. Sleeping with open_tran > 0 = an uncommitted transaction holding locks.",
+      "datasource": {
+        "type": "mssql",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 17,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "mssql",
+            "uid": "${ds}"
+          },
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true,
+          "rawSql": "-- Head blockers: sessions that block others but are not blocked themselves.\n-- A head blocker is often an idle (\"sleeping\") session with an open transaction.\nSET NOCOUNT ON;\n;WITH b AS (\n    SELECT r.session_id, r.blocking_session_id, r.wait_time\n    FROM sys.dm_exec_requests AS r\n    WHERE r.blocking_session_id > 0 AND r.blocking_session_id <> r.session_id\n),\ntree AS (\n    SELECT b.blocking_session_id AS head, b.session_id, 1 AS lvl, b.wait_time\n    FROM b\n    WHERE NOT EXISTS (SELECT 1 FROM b AS b2 WHERE b2.session_id = b.blocking_session_id)\n    UNION ALL\n    SELECT t.head, b.session_id, t.lvl + 1, b.wait_time\n    FROM b INNER JOIN tree AS t ON b.blocking_session_id = t.session_id\n    WHERE t.lvl < 32\n)\nSELECT\n    tr.head                                                     AS head_blocker,\n    COUNT(*)                                                    AS sessions_blocked,\n    MAX(tr.lvl)                                                 AS chain_depth,\n    CAST(MAX(tr.wait_time) / 1000.0 AS decimal(18, 1))          AS longest_wait_s,\n    s.login_name,\n    s.host_name,\n    s.program_name,\n    s.status                                                    AS session_status,\n    s.open_transaction_count                                    AS open_tran,\n    DB_NAME(s.database_id)                                      AS [database],\n    CAST(DATEDIFF(second, s.last_request_end_time, SYSDATETIME()) AS int) AS idle_s,\n    LEFT(REPLACE(REPLACE(MAX(CAST(st.text AS nvarchar(max))), CHAR(13), N' '), CHAR(10), N' '), 1000) AS last_sql\nFROM tree AS tr\nINNER JOIN sys.dm_exec_sessions AS s ON s.session_id = tr.head\nLEFT JOIN sys.dm_exec_connections AS c ON c.session_id = s.session_id\nOUTER APPLY sys.dm_exec_sql_text(c.most_recent_sql_handle) AS st\nGROUP BY tr.head, s.login_name, s.host_name, s.program_name, s.status, s.open_transaction_count,\n         s.database_id, s.last_request_end_time\nORDER BY sessions_blocked DESC\nOPTION (MAXRECURSION 32);\n",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true,
+            "inspect": true,
+            "cellOptions": {
+              "type": "auto"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "session_status"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "sleeping": {
+                        "color": "orange",
+                        "index": 0
+                      },
+                      "running": {
+                        "color": "green",
+                        "index": 1
+                      },
+                      "runnable": {
+                        "color": "yellow",
+                        "index": 2
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "last_sql"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 380
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false,
+          "reducer": [
+            "sum"
+          ],
+          "fields": ""
+        },
+        "sortBy": []
+      }
+    },
+    {
+      "id": 10,
+      "type": "table",
+      "title": "Workspace Memory Grants",
+      "description": "sys.dm_exec_query_memory_grants: requested vs granted vs used memory per query. PENDING rows wait on RESOURCE_SEMAPHORE; a low pct_of_grant_used means an over-estimated grant (stale stats / bad cardinality).",
+      "datasource": {
+        "type": "mssql",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 17,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "mssql",
+            "uid": "${ds}"
+          },
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true,
+          "rawSql": "-- Workspace memory grants: requested vs granted vs used (grant_time NULL = pending).\nSET NOCOUNT ON;\nSELECT TOP (100)\n    N'Analyze Live Plan'                                          AS analyze,\n    LOWER(CONVERT(nvarchar(128), SERVERPROPERTY('MachineName')))  AS target_name,\n    g.session_id,\n    CASE WHEN g.grant_time IS NULL THEN N'PENDING' ELSE N'granted' END AS grant_state,\n    g.wait_time_ms,\n    g.dop,\n    CAST(g.requested_memory_kb / 1024.0 AS decimal(18, 1))       AS requested_mb,\n    CAST(g.granted_memory_kb / 1024.0 AS decimal(18, 1))         AS granted_mb,\n    CAST(g.used_memory_kb / 1024.0 AS decimal(18, 1))            AS used_mb,\n    CAST(g.max_used_memory_kb / 1024.0 AS decimal(18, 1))        AS max_used_mb,\n    CAST(g.ideal_memory_kb / 1024.0 AS decimal(18, 1))           AS ideal_mb,\n    CAST(100.0 * g.max_used_memory_kb / NULLIF(g.granted_memory_kb, 0) AS decimal(5, 1)) AS pct_of_grant_used,\n    CAST(g.query_cost AS decimal(18, 2))                         AS query_cost,\n    g.resource_semaphore_id,\n    LEFT(REPLACE(REPLACE(CAST(t.text AS nvarchar(max)), CHAR(13), N' '), CHAR(10), N' '), 1000) AS sql_text,\n    CONVERT(varchar(130), g.plan_handle, 1)                      AS plan_handle\nFROM sys.dm_exec_query_memory_grants AS g\nOUTER APPLY sys.dm_exec_sql_text(g.sql_handle) AS t\nWHERE g.session_id <> @@SPID\nORDER BY CASE WHEN g.grant_time IS NULL THEN 0 ELSE 1 END, g.requested_memory_kb DESC;\n",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true,
+            "inspect": true,
+            "cellOptions": {
+              "type": "auto"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "analyze"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Open the live plan in plan_visualizer_v4",
+                    "url": "http://localhost:8080/live-plan?target=${__data.fields.target_name}&session_id=${__data.fields.session_id}&plan_handle=${__data.fields.plan_handle}",
+                    "targetBlank": true
+                  }
+                ]
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "grant_state"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "PENDING": {
+                        "color": "red",
+                        "index": 0
+                      },
+                      "granted": {
+                        "color": "green",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "pct_of_grant_used"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "gauge",
+                  "mode": "basic"
+                }
+              },
+              {
+                "id": "max",
+                "value": 100
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 50
+                    },
+                    {
+                      "color": "red",
+                      "value": 80
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "sql_text"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 320
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "plan_handle"
+            },
+            "properties": [
+              {
+                "id": "custom.hidden",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "target_name"
+            },
+            "properties": [
+              {
+                "id": "custom.hidden",
+                "value": true
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false,
+          "reducer": [
+            "sum"
+          ],
+          "fields": ""
+        },
+        "sortBy": []
+      }
+    },
+    {
+      "id": 11,
+      "type": "table",
+      "title": "TempDB Task & Session Space Usage",
+      "description": "sys.dm_db_session_space_usage + sys.dm_db_task_space_usage: TempDB pages per user session (user objects = #temp / table variables; internal = sort/hash spills, spools).",
+      "datasource": {
+        "type": "mssql",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 25,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "mssql",
+            "uid": "${ds}"
+          },
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true,
+          "rawSql": "-- TempDB space per session: completed allocations (session) + running tasks.\n-- user = #temp tables / table variables, internal = sorts, hashes, spools, version store work tables.\nSET NOCOUNT ON;\n;WITH t AS (\n    SELECT session_id,\n           SUM(user_objects_alloc_page_count - user_objects_dealloc_page_count)         AS user_pages,\n           SUM(internal_objects_alloc_page_count - internal_objects_dealloc_page_count) AS internal_pages\n    FROM sys.dm_db_task_space_usage\n    GROUP BY session_id\n)\nSELECT TOP (25)\n    su.session_id,\n    s.login_name,\n    s.host_name,\n    s.program_name,\n    s.status,\n    CAST((su.user_objects_alloc_page_count - su.user_objects_dealloc_page_count + ISNULL(t.user_pages, 0)) * 8 / 1024.0 AS decimal(18, 1))         AS user_objects_mb,\n    CAST((su.internal_objects_alloc_page_count - su.internal_objects_dealloc_page_count + ISNULL(t.internal_pages, 0)) * 8 / 1024.0 AS decimal(18, 1)) AS internal_objects_mb,\n    CAST((su.user_objects_alloc_page_count - su.user_objects_dealloc_page_count + ISNULL(t.user_pages, 0)\n        + su.internal_objects_alloc_page_count - su.internal_objects_dealloc_page_count + ISNULL(t.internal_pages, 0)) * 8 / 1024.0 AS decimal(18, 1)) AS total_mb,\n    CAST(ISNULL(t.internal_pages, 0) * 8 / 1024.0 AS decimal(18, 1))  AS running_task_internal_mb\nFROM sys.dm_db_session_space_usage AS su\nINNER JOIN sys.dm_exec_sessions AS s ON s.session_id = su.session_id\nLEFT JOIN t ON t.session_id = su.session_id\nWHERE s.is_user_process = 1\nORDER BY total_mb DESC, su.session_id;\n",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true,
+            "inspect": true,
+            "cellOptions": {
+              "type": "auto"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "total_mb"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "gauge",
+                  "mode": "basic"
+                }
+              },
+              {
+                "id": "max",
+                "value": 1024
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 512
+                    },
+                    {
+                      "color": "red",
+                      "value": 819.2
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false,
+          "reducer": [
+            "sum"
+          ],
+          "fields": ""
+        },
+        "sortBy": []
+      }
+    },
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "Workspace Memory Grants Trend (MB)",
+      "description": "requested vs granted vs used workspace memory (sum of current grants) and pending grants.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 25,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "mssql_memory_grants_requested_mb{target=~\"$target\"}",
+          "legendFormat": "{{target}} requested",
+          "instant": false,
+          "range": true,
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "mssql_memory_grants_granted_mb{target=~\"$target\"}",
+          "legendFormat": "{{target}} granted",
+          "instant": false,
+          "range": true,
+          "refId": "B"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "mssql_memory_grants_used_mb{target=~\"$target\"}",
+          "legendFormat": "{{target}} used",
+          "instant": false,
+          "range": true,
+          "refId": "C"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "mssql_memory_grants_pending{target=~\"$target\"}",
+          "legendFormat": "{{target}} pending grants",
+          "instant": false,
+          "range": true,
+          "refId": "D"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "decmbytes",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "spanNulls": true,
+            "axisSoftMin": 0,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".*pending grants"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "custom.drawStyle",
+                "value": "bars"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 13,
+      "type": "timeseries",
+      "title": "Active Requests, Blocking & TempDB Task Space",
+      "description": "Activity trend from Prometheus.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 33,
+        "w": 24,
+        "h": 7
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "mssql_active_requests{target=~\"$target\"}",
+          "legendFormat": "{{target}} active requests",
+          "instant": false,
+          "range": true,
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "mssql_blocked_sessions{target=~\"$target\"}",
+          "legendFormat": "{{target}} blocked",
+          "instant": false,
+          "range": true,
+          "refId": "B"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "mssql_tempdb_task_mb{target=~\"$target\"}",
+          "legendFormat": "{{target}} tempdb {{kind}} MB",
+          "instant": false,
+          "range": true,
+          "refId": "C"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "spanNulls": true,
+            "axisSoftMin": 0,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".*tempdb.*"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "decmbytes"
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    }
+  ]
+}

@@ -3,3 +3,7 @@
 
 # Runtime output
 *.log
+
+# Python
+__pycache__/
+*.pyc

@@ -1,257 +1,196 @@
-# SQL Server observability stack (Prometheus + sql_exporter + Grafana + plan visualizer + deadlock analyzer)
+# SQL Server Observability Stack
 
-A small Docker Compose stack that monitors the Hyper-V SQL Server 2025 lab:
+[![CI](https://github.com/rafinnerty/SqlServerObservability/actions/workflows/ci.yml/badge.svg)](https://github.com/rafinnerty/SqlServerObservability/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-| Component | Image | Port | Role |
+A Docker Compose monitoring stack for SQL Server built for DBAs: **sql_exporter → Prometheus → Grafana**, with 8 dashboard tabs, 10 provisioned alert rules, and **plan-bridge**. plan-bridge opens Query Store and *live* execution plans in [plan_visualizer_v4.html](https://github.com/rafinnerty/dbaStuff) with one click, and it also includes a Deadlock Analyzer. The monitoring login is least-privilege throughout: no `sysadmin` and no `securityadmin`.
+
+Built and tested against a Hyper-V SQL Server 2025 lab: **sql1** and **sql2** in Always On availability group `AG_Lab`.
+
+![Live Activity & Memory Grants](docs/screenshots/02-live-activity.png)
+
+## Dashboard tabs
+
+Every dashboard has the same top tab bar: **Overview · Live Activity · Query Store · Index & Stats · Storage · Always On · Ops & Deadlocks · Security · Alerts · Plan Visualizer**.
+
+| Tab | What it answers | Screenshot |
+| --- | --- | --- |
+| **Overview** | Is everything up? Batch requests, connections, PLE, buffer cache hit ratio, top waits (benign waits filtered out), file I/O latency, AG queues | [01-overview](docs/screenshots/01-overview.png) |
+| **Live Activity** | What's running right now (sp_WhoIsActive style)? Shows running requests with waits, CPU, reads, TempDB MB and memory grant requested / granted / used. Also covers the recursive **blocking chain** (head blocker → victims), workspace memory grants (pending = `RESOURCE_SEMAPHORE`) and TempDB task space. **Analyze Live Plan** on any row opens the in-flight plan | [02-live-activity](docs/screenshots/02-live-activity.png) |
+| **Query Store** | Top N (3 / 5 / 10 / 20) expensive queries by CPU, duration or reads; per-query trends; multi-plan regressions; one-click **Analyze** of the stored plan | [03-query-store](docs/screenshots/03-query-store.png) |
+| **Index & Stats** | Uptime banner (index usage DMVs reset on restart, so it warns you before you drop a "month-end" index), stale statistics vs the 2016+ dynamic threshold, unused write-heavy indexes, hot-page lock and latch contention, and filtered missing-index candidates with a `CREATE INDEX` preview | [04-index-statistics](docs/screenshots/04-index-statistics.png) |
+| **Storage** | OS volume free % plus a 30-day "days until full" forecast (`predict_linear`), file sizes, VLFs, log reuse waits, TempDB breakdown | [05-storage](docs/screenshots/05-storage.png) |
+| **Always On** | Replica roles and topology, sync state and health, failover readiness, **estimated RTO** (`redo_queue / redo_rate`) and **RPO** (`last_commit_time` lag), send / redo queues and rates | [06-always-on](docs/screenshots/06-always-on.png) |
+| **Ops & Deadlocks** | Agent job failures, backup freshness, deadlocks (with the Deadlock Analyzer), failed logins and critical errors from Extended Events, memory clerks, config drift, suspect pages | [07-ops-deadlocks](docs/screenshots/07-ops-deadlocks.png) |
+| **Security** | `sysadmin` / `securityadmin` membership plus a trend line (drift), SQL logins with `CHECK_POLICY` / `CHECK_EXPIRATION` OFF, orphaned users, and failed-login spikes per 5 minutes | [08-security](docs/screenshots/08-security.png) |
+| **Alerts** | The provisioned Grafana alert rules | [09-alert-rules](docs/screenshots/09-alert-rules.png) |
+| **Plan Visualizer** | plan-bridge on port 8080: plan_visualizer_v4.html, with a plan pre-loaded when opened from a dashboard | [10-live-plan](docs/screenshots/10-live-plan.png) |
+
+<details><summary>More screenshots</summary>
+
+| | |
+| --- | --- |
+| ![Overview](docs/screenshots/01-overview.png) | ![Index & Statistics Health](docs/screenshots/04-index-statistics.png) |
+| ![Always On AG Deep-Dive](docs/screenshots/06-always-on.png) | ![Security & sysadmin Drift Watch](docs/screenshots/08-security.png) |
+| ![Alert rules](docs/screenshots/09-alert-rules.png) | ![Live plan in plan_visualizer_v4](docs/screenshots/10-live-plan.png) |
+| ![Ops & Deadlocks](docs/screenshots/07-ops-deadlocks.png) | ![Storage](docs/screenshots/05-storage.png) |
+
+</details>
+
+## Architecture
+
+```
+                         DMV queries every 15 s (60 s for slow-changing collectors)
+ sql1 ─┐
+       ├──────────────> sql_exporter:9399 <── scrape ── Prometheus:9090 <── PromQL ──┐
+ sql2 ─┘                 (6 collectors)                 (30-day TSDB)                 │
+   │                                                                                  │
+   ├── direct SQL (Query Store, live DMVs, XE) ──────────────────────> Grafana:3000 ──┤ 8 dashboards
+   │                                                                  10 alert rules │
+   ├── Query Store plan XML ──┐                                                      │
+   ├── live plans (DMVs) ─────┼──> plan-bridge:8080 ──> plan_visualizer_v4.html <────┘ one-click links
+   └── system_health XE ──────┘        │  /plan  /live-plan  /deadlock
+                                       └─ /alerts  <── Grafana alert webhook (default contact point)
+```
+
+| Component | Image (pinned) | Port | Role |
 | --- | --- | --- | --- |
-| sql_exporter | `burningalchemist/sql_exporter:latest` (0.25.1 at time of writing) | 9399 | Runs DMV queries against sql1 and sql2 and exposes Prometheus metrics |
-| Prometheus | `prom/prometheus:latest` | 9090 | Scrapes sql_exporter every 15s and stores the time series (30 days) |
-| Grafana | `grafana/grafana-oss:latest` | 3000 | Dashboards; Prometheus and two Microsoft SQL Server datasources, plus four dashboards, are provisioned automatically |
-| plan-bridge | built from `plan-bridge/` (`python:3.12-slim` + pymssql) | 8080 | Fetches a plan from Query Store and opens it in `plan_visualizer_v4.html`; Deadlock Analyzer for `system_health` deadlock graphs |
-
-Targets: **sql1** `10.0.0.11:1433` and **sql2** `10.0.0.12:1433` (availability group `AG_Lab`).
-
-```
-sql1 ─┐                                   ┌────────────┐
-      ├─ DMV queries ─> sql_exporter:9399 <─ scrape ─ Prometheus:9090 <─ Grafana:3000
-sql2 ─┘                                   └────────────┘
-  │                                              │
-  │ Query Store (direct SQL) ─────────────────────┘
-  ├── Query Store plan XML ─> plan-bridge:8080 ─> plan_visualizer_v4.html
-  └── system_health deadlocks ─> plan-bridge:8080/deadlock ─> Deadlock Analyzer (.xdl download)
-```
+| sql_exporter | `burningalchemist/sql_exporter:0.25.1` | 9399 | Runs the DMV queries against sql1 and sql2 and exposes Prometheus metrics |
+| Prometheus | `prom/prometheus:v3.17.0` | 9090 | Scrapes sql_exporter every 15 s and keeps 30 days |
+| Grafana | `grafana/grafana-oss:13.0.2` | 3000 | Dashboards, datasources and alerting, all provisioned from files |
+| plan-bridge | built from `plan-bridge/` (`python:3.12.16-slim` + pymssql 2.6.0) | 8080 | Plan Visualizer, Query Store and live plans, Deadlock Analyzer, alert webhook receiver |
 
 ## Layout
 
 ```
-docker-compose.yml
-.env.example                         copy to .env
+docker-compose.yml                     pinned images; docker compose up -d --build
+.env.example                           copy to .env (git-ignored)
+scripts/create-monitoring-login.sql    least-privilege login, re-runnable, plus the dba_observability_audit XE session
+sql_exporter/sql_exporter.yml          jobs mode, one target per SQL Server
+sql_exporter/collectors/
+  sqlserver_core.collector.yml         waits, perf counters, file I/O, AG queues
+  sqlserver_storage.collector.yml      volumes, file sizes, VLFs, log reuse wait, TempDB
+  sqlserver_ops.collector.yml          Agent jobs, backups, deadlocks, blocking, memory, health, failed logins
+  sqlserver_ag.collector.yml           AG roles, sync state, failover readiness, RTO / RPO, send / redo rates
+  sqlserver_security.collector.yml     sysadmin / securityadmin members, login policy, uptime
+  sqlserver_activity.collector.yml     active requests, workspace memory grants, TempDB task space
 prometheus/prometheus.yml
-sql_exporter/sql_exporter.yml        jobs mode, one target per SQL Server
-sql_exporter/docker-entrypoint.sh    injects the password from .env at startup
-sql_exporter/collectors/sqlserver_core.collector.yml
-sql_exporter/collectors/sqlserver_storage.collector.yml   volumes, file sizes, VLFs, log reuse wait, tempdb
-sql_exporter/collectors/sqlserver_ops.collector.yml       Agent jobs, backups, deadlocks, blocking, memory, health, security
-grafana/provisioning/datasources/prometheus.yml
-grafana/provisioning/datasources/mssql.yml   SQL Server - sql1 and SQL Server - sql2
-grafana/provisioning/dashboards/dashboards.yml
-grafana/dashboards/sql-server-overview.json
-grafana/dashboards/query-store-drilldown.json
-grafana/dashboards/storage-capacity-trending.json
-grafana/dashboards/ops-security-deadlocks.json
-plan-bridge/Dockerfile
-plan-bridge/app.py
-plan-bridge/static/plan_visualizer_v4.html   from github.com/rafinnerty/dbaStuff
-scripts/create-monitoring-login.sql
+grafana/provisioning/datasources/      Prometheus + "SQL Server - sql1" / "SQL Server - sql2"
+grafana/provisioning/dashboards/
+grafana/provisioning/alerting/         alert-rules.yml, contact-points.yml, notification-policies.yml
+grafana/dashboards/                    8 dashboards (JSON)
+plan-bridge/app.py                     /plan, /live-plan, /deadlock, /alerts
+plan-bridge/test_app.py                route and unit tests (no SQL Server needed)
+plan-bridge/static/plan_visualizer_v4.html   from rafinnerty/dbaStuff, served unmodified
+tools/ci/validate_repo.py              static checks used by CI
+tools/verify_live.py                   end-to-end live verification (runs inside plan-bridge)
+tools/capture-screenshots.ps1          regenerates docs/screenshots with headless Edge
+.github/workflows/ci.yml
 ```
 
-## Setup on the Windows 11 host
+## Setup (Windows 11 + Docker Desktop)
 
-1. **Install Docker Desktop** (WSL2 backend) and check it works:
+1. **Install Docker Desktop** and check that `docker version` and `docker compose version` both work.
+2. **Create the monitoring login** on every instance. Open `scripts/create-monitoring-login.sql`, replace `CHANGE_ME_STRONG_PASSWORD`, and run it as sysadmin. It's safe to re-run: if the login already exists, its password is kept and only the grants are refreshed. It also creates the 4 MB ring-buffer XE session `dba_observability_audit`. Mixed-mode authentication must be on.
+3. **Create `.env`**:
    ```powershell
-   docker version
-   docker compose version
-   ```
-2. **Create the monitoring login** on sql1 and on sql2. Open `scripts/create-monitoring-login.sql`, replace `CHANGE_ME_STRONG_PASSWORD`, and run it as sysadmin on each instance. If you already ran an earlier version, run this one again: it is safe to re-run, keeps the existing password, and adds the access the Query Store dashboard and the Ops, Security & Deadlocks dashboard need (see **Permissions**). SQL authentication (mixed mode) must be enabled; the script explains how to check.
-3. **Copy this folder to Windows**, for example `C:\SQLDBA\sql-observability`, and create the secrets file:
-   ```powershell
-   cd C:\SQLDBA\sql-observability
    Copy-Item .env.example .env
-   notepad .env    # set SQL_EXPORTER_PASSWORD and the Grafana admin password
+   notepad .env    # SQL_EXPORTER_PASSWORD + Grafana admin user/password
    ```
-4. **Start the stack**:
+4. **Start it**:
    ```powershell
    docker compose up -d --build
    docker compose ps
-   docker compose logs sql_exporter
    ```
-5. **Check it**:
-   - sql_exporter metrics: http://localhost:9399/metrics (look for `target="sql1"` and `target="sql2"`)
-   - Prometheus targets: http://localhost:9090/targets (both jobs should be UP)
-   - Grafana: http://localhost:3000, folder **SQL Server**, dashboards **SQL Server Overview**, **Query Store & Plan Analyzer**, **SQL Server Storage, Disk & TempDB Trending**, **SQL Server Ops, Security & Deadlock Analysis**
-   - plan-bridge: http://localhost:8080/health, http://localhost:8080 (the visualizer on its own) and http://localhost:8080/deadlock?target=sql1 (latest deadlock)
+5. **Open it**: Grafana at http://localhost:3000 (folder **SQL Server**), Prometheus at http://localhost:9090/targets, raw metrics at http://localhost:9399/metrics, plan-bridge at http://localhost:8080/health.
 
-Stop with `docker compose down`. Add `-v` only if you also want to delete the stored Prometheus and Grafana data.
+After changing collectors or provisioning files, run `docker compose restart sql_exporter grafana`. Both read their config at startup, and dashboards reload by themselves every 30 s.
 
-## Metrics
+## Alerting
 
-| Metric | Source | Type |
+Grafana Unified Alerting is provisioned from `grafana/provisioning/alerting/` and loads with zero clicks. Every rule is a Prometheus instant query (A) plus a threshold (C), and runs every minute in the **SQL Server Alerts** folder:
+
+| Rule | Condition | Severity |
 | --- | --- | --- |
-| `up` (automatic, per `target`) | sql_exporter ping | gauge |
-| `mssql_instance_up` | collector query | gauge |
-| `mssql_user_connections` | `sys.dm_os_performance_counters` | gauge |
-| `mssql_batch_requests_total` | `sys.dm_os_performance_counters` | counter |
-| `mssql_page_life_expectancy_seconds` | `sys.dm_os_performance_counters` (lowest across buffer nodes) | gauge |
-| `mssql_buffer_cache_hit_ratio` | `sys.dm_os_performance_counters` (ratio / base, 0-100) | gauge |
-| `mssql_wait_time_ms_total`, `mssql_signal_wait_time_ms_total` | `sys.dm_os_wait_stats` (benign waits excluded), label `wait_type` | counter |
-| `mssql_io_stall_read_ms_total`, `mssql_io_stall_write_ms_total`, `mssql_io_reads_total`, `mssql_io_writes_total` | `sys.dm_io_virtual_file_stats`, labels `db`, `file_type` | counter |
-| `mssql_ag_log_send_queue_kb`, `mssql_ag_redo_queue_kb` | `sys.dm_hadr_database_replica_states`, labels `ag_name`, `replica`, `db` | gauge |
+| SQL Server instance down | `up{target}` < 1 for 1 m (NoData also alerts) | critical |
+| Always On send / redo queue spike | log send or redo queue > 50 MB for 5 m | warning |
+| Always On database not synchronizing / suspended | sync state NOT SYNCHRONIZING or data movement suspended, 2 m | critical |
+| Disk space low | volume free < 15 % for 10 m | warning |
+| Database full backup overdue | last full backup > 7 days (99999 = never) | warning |
+| Suspect pages detected | `msdb.dbo.suspect_pages` rows > 0 | critical |
+| SQL Agent job failed | failed job outcomes in the last 24 h > 0 | warning |
+| Deadlock burst | ≥ 3 deadlocks in 10 minutes | warning |
+| Long blocking | a request blocked > 60 s for 2 m | warning |
+| Sysadmin / securityadmin membership drift | membership count changed in the last hour | critical |
 
-Every series also carries `target` (`sql1` or `sql2`) and `exported_job="sqlserver"`. Prometheus keeps its own `job="sql_exporter"` label, so the exporter's job label is renamed to `exported_job`. Use `target` to pick an instance.
+**Contact points.** The default contact point is a webhook to plan-bridge (`http://plan-bridge:8080/alerts/webhook`), so notifications work end to end with no external service. Open http://localhost:8080/alerts to see what Grafana sent. `contact-points.yml` also has commented, ready-to-enable examples for **Slack**, **Microsoft Teams** and **Email**. Put the webhook URL or SMTP settings in `.env`, uncomment the block, and point `notification-policies.yml` at it. Critical alerts repeat hourly; everything else repeats every 4 hours.
 
-Useful PromQL:
+Provisioned rules are read-only in the UI. To change a threshold, edit `alert-rules.yml` and run `docker compose restart grafana`. Note that rule templates use `.Labels` / `.Values` rather than `$labels`, because Grafana expands `$VARIABLES` from the environment inside provisioning files.
 
-```promql
-sum by (target) (rate(mssql_batch_requests_total[5m]))
-topk(10, sum by (target, wait_type) (rate(mssql_wait_time_ms_total[5m])))
-100 * sum by (target) (rate(mssql_signal_wait_time_ms_total[5m]))
-    / sum by (target) (rate(mssql_wait_time_ms_total[5m]))
-```
+## plan-bridge endpoints
 
-## Dashboards
-
-Every dashboard has the same row of tabs across the top, in this order: **Overview**, **Query Store & Plans**, **Storage & TempDB**, **Ops, Security & Deadlocks**, and **Plan Visualizer** (opens http://localhost:8080 in a new tab). The dashboard tabs keep the current time range.
-
-| Dashboard | Data source | What it shows |
-| --- | --- | --- |
-| SQL Server Overview | Prometheus | Instance status, batch requests/sec, PLE, connections, buffer cache hit ratio, signal wait %, top waits, I/O latency, AG queues |
-| Query Store & Plan Analyzer | SQL Server - sql1 / sql2 (direct) | Top N expensive queries, duration and CPU trend, multi-plan queries, with links that open a plan in the plan visualizer |
-| SQL Server Storage, Disk & TempDB Trending | Prometheus | Volume free %, available space trend, 30-day disk forecast, database file size trend, VLF counts, tempdb breakdown, log reuse waits |
-| SQL Server Ops, Security & Deadlock Analysis | Prometheus + SQL Server - sql1 / sql2 (direct) | Agent jobs, backups, deadlocks with one-click analysis, blocking, failed logins, important errors, memory clerks, suspect pages, config drift |
-
-### Query Store & Plan Analyzer
-
-Variables:
-
-- **SQL Server** (`$ds`): switches between the `SQL Server - sql1` and `SQL Server - sql2` datasources.
-- **Database** (`$database`): online databases on that instance with Query Store enabled.
-- **Top N** (`$top_n`): 3, 5, 10 or 20. Default 3.
-- **Sort by** (`$sort_by`): `cpu`, `duration` or `reads`. Default `cpu`.
-- **query_id** (`$query_id`): `All` shows the Top N queries in the trend panel; pick one query_id to follow just that query.
-
-The panels use the dashboard time range. Query Store interval timestamps are `datetimeoffset` in UTC, and Grafana's `$__timeFrom()` / `$__timeTo()` are UTC, so the queries compare them as `datetimeoffset`.
-
-The database name cannot be a bound parameter in a three-part name, so each panel builds dynamic SQL and wraps the name with `QUOTENAME()`. Top N and sort order are passed as `sp_executesql` parameters and checked before use.
-
-Enable Query Store in a database you want to inspect, for example:
-
-```sql
-ALTER DATABASE [AgTest] SET QUERY_STORE = ON;
-```
-
-On an availability group secondary, Query Store data is only collected when Query Store for secondary replicas is enabled. Otherwise use sql1 (the primary) in the SQL Server dropdown.
-
-### Opening a plan in plan_visualizer_v4
-
-In the Top N and Multi-Plan tables, click **plan_id** or **Analyze**. Grafana opens a new tab:
-
-```
-http://localhost:8080/plan?target=sql1&db=AgTest&plan_id=42
-```
-
-`target` comes from `LOWER(@@SERVERNAME)` in the query, so it matches the plan-bridge allowlist (`sql1`, `sql2`).
-
-plan-bridge then:
-
-1. Checks `target` against the allowlist and `plan_id` is a positive integer.
-2. Looks up `db` in `sys.databases` with a bound parameter. Only a name that exists is used, and it is quoted with `QUOTENAME`-style bracket quoting before `USE`.
-3. Reads `query_plan` from `sys.query_store_plan` and the SQL text from `sys.query_store_query_text`, using the `sql_exporter_mon` login and `SQL_EXPORTER_PASSWORD`.
-4. Returns the unchanged `plan_visualizer_v4.html` with a small bootstrap script added just before `</body>`. The plan XML is embedded as JSON inside a `<script type="application/json">` block, with `<`, `>` and `&` escaped so the XML cannot break out of the script.
-5. On page load the bootstrap calls the visualizer's own `loadFile(text)` function, the same entry point used by **Paste plan**, **Open file** and drag-and-drop. A small bar at the bottom left shows the server, database, query_id and plan_id.
-
-If the database or plan does not exist, Query Store is off, or the connection fails, plan-bridge returns a short error page instead.
-
-`plan-bridge/static/plan_visualizer_v4.html` is a copy of `plan-visualizer/plan_visualizer_v4.html` from [rafinnerty/dbaStuff](https://github.com/rafinnerty/dbaStuff). To update it, replace that file; no edits to the visualizer are required.
-
-### SQL Server Ops, Security & Deadlock Analysis
-
-Two dropdowns at the top: **SQL Server (metrics)** (`$target`) filters the Prometheus panels, and **SQL Server (tables)** (`$ds`) chooses which instance the direct SQL Server tables read from. The panels are grouped in collapsible rows:
-
-| Row | Panels |
+| Endpoint | What it does |
 | --- | --- |
-| Health & Live KPIs | Failed Agent jobs (24h), deadlocks in the time range, blocked sessions, waiting memory grants, suspect pages, non-online databases |
-| Deadlocks & Blocking | Deadlocks and blocking trend, recent deadlocks from `system_health` with an **Analyze Deadlock** link, live head blockers and blocking chains |
-| Security & Critical Errors | Failed logins and security errors, important `error_reported` events from `system_health` |
-| Agent Jobs & Backups | Backup freshness and compliance per database, failed and running SQL Agent jobs |
-| Memory & Config Drift | Top 8 memory clerks (stacked), database configuration drift and health |
+| `GET /` | plan_visualizer_v4.html on its own (paste or open a plan) |
+| `GET /plan?target=sql1&db=<db>&plan_id=<n>` | A Query Store plan, pre-loaded |
+| `GET /live-plan?target=sql1&session_id=<spid>[&plan_handle=0x…]` | The plan of a **running** request. It uses the in-flight actual plan from `sys.dm_exec_query_statistics_xml` (lightweight profiling, on by default since 2019) and falls back to the cached plan |
+| `GET /live-plan?target=sql1&plan_handle=0x…` | The cached plan for a plan handle (`sys.dm_exec_query_plan`, falling back to `dm_exec_text_query_plan`) |
+| `GET /deadlock?target=sql1[&ts=…]` | Deadlock Analyzer for a `system_health` deadlock graph, plus a `.xdl` download |
+| `POST /alerts/webhook`, `GET /alerts` | The Grafana alert webhook receiver and the last 200 notifications |
+| `GET /health` | JSON status |
 
-Times: Extended Events and ring buffer times are shown in UTC. Backup and SQL Agent history times are SQL Server local time.
+The visualizer file is never modified. plan-bridge appends a small bootstrap that calls the visualizer's own `loadFile()` entry point. Inputs are validated (allow-listed targets, numeric IDs, hex plan handles) and every query uses bound parameters.
 
-Limits worth knowing:
+## Permissions (least privilege)
 
-- `system_health` keeps a limited history and records `error_reported` for severity 20 and above plus a fixed list of errors (for example 701, 802, 8645, 17803). Errors such as 823 or 824 appear only if they were captured there.
-- The `RING_BUFFER_SECURITY_ERROR` ring buffer holds only recent security errors and does not store the login name. It records security errors even when failed logins are not written to the error log.
-- Backup history is read from `msdb` on the instance you select. On an availability group secondary that is the secondary's own history, so check backup freshness on the primary.
+`create-monitoring-login.sql` grants the following:
 
-### Deadlock Analyzer
+- **Server:** `CONNECT SQL`, `VIEW SERVER STATE` (DMVs, XE, live plans, missing-index and index-usage DMVs), `VIEW ANY DEFINITION` (role membership, `sys.sql_logins` policy flags, metadata) and `CONNECT ANY DATABASE`.
+- **Every writable user database:** `VIEW DATABASE STATE` (Query Store, `dm_db_index_operational_stats`, partition stats).
+- **msdb:** `SQLAgentReaderRole`, plus `SELECT` on `dbo.sysjobs`, `dbo.sysjobhistory`, `dbo.sysjobactivity`, `dbo.syssessions`, `dbo.backupset` and `dbo.suspect_pages`.
+- **Never** `sysadmin`, `securityadmin` or `xp_readerrorlog`. Failed logins and critical errors come from the `dba_observability_audit` and `system_health` XE sessions instead.
 
-In **Recent Deadlocks**, click **Analyze Deadlock** (or the victim SPID). Grafana opens:
-
-```
-http://localhost:8080/deadlock?target=sql1&ts=2026-12-29T13:05:07.123Z
-```
-
-- `target` must be `sql1` or `sql2`. `ts` is optional: omitted or `latest` shows the newest deadlock. Otherwise it must be an ISO 8601 timestamp, matched to the nearest deadlock within 2 seconds. The timestamp is only compared in Python; it is never put into SQL.
-- plan-bridge reads `xml_deadlock_report` events from the `system_health` file target (`system_health*.xel`) and from its ring buffer target, and merges them.
-- The page shows a summary (server, time, victim SPID, resource types, objects), root-cause hints, the victim and survivor side by side (login, host, app, database, isolation level, lock mode, wait resource, input buffer and execution stack), a resource contention table (owners and waiters), the raw XML, and **Previous** / **Next** links. **Download .xdl** saves the graph as a file that SSMS opens as a deadlock graph.
-- All text from SQL Server, including the SQL in the input buffer, is HTML-escaped before it is shown.
-- If there are no deadlocks yet, the page says so and includes a collapsible "Want to test it?" script that causes a harmless deadlock between two sessions in `AgTest`.
-
-## Storage metrics
-
-Collected by `sqlserver_storage` (at most once a minute):
-
-| Metric | Source | Labels |
-| --- | --- | --- |
-| `mssql_volume_total_bytes`, `mssql_volume_available_bytes` | `sys.dm_os_volume_stats` + `sys.master_files` | `volume_mount_point`, `logical_volume_name` |
-| `mssql_db_file_size_bytes` | `sys.master_files` (allocated size) | `db`, `file_name`, `file_type` |
-| `mssql_db_log_vlf_count` | `sys.dm_db_log_info` | `db` |
-| `mssql_db_log_reuse_wait` | `sys.databases.log_reuse_wait_desc` (value 1) | `db`, `log_reuse_wait` |
-| `mssql_tempdb_space_mb` | `tempdb.sys.dm_db_file_space_usage` | `bucket` (`user_objects`, `internal_objects`, `version_store`, `unallocated`) |
-
-## Ops and security metrics
-
-Collected by `sqlserver_ops` (at most once a minute):
-
-| Metric | Source | Type |
-| --- | --- | --- |
-| `mssql_agent_failed_jobs_24h` | `msdb.dbo.sysjobhistory` (job outcome rows, last 24 hours) | gauge |
-| `mssql_agent_running_jobs` | `msdb.dbo.sysjobactivity` (current Agent session) | gauge |
-| `mssql_agent_disabled_jobs` | `msdb.dbo.sysjobs` | gauge |
-| `mssql_backup_age_hours` (labels `db`, `type` = `D`, `I`, `L`) | `msdb.dbo.backupset` + `sys.databases`; `99999` = never backed up | gauge |
-| `mssql_deadlocks_total` | `sys.dm_os_performance_counters` (`Number of Deadlocks/sec`, `_Total`) | counter |
-| `mssql_blocked_sessions`, `mssql_max_blocking_seconds` | `sys.dm_exec_requests` | gauge |
-| `mssql_memory_clerk_mb` (label `clerk`) | `sys.dm_os_memory_clerks` (top 8) | gauge |
-| `mssql_memory_grants_waiting` | `sys.dm_exec_query_memory_grants` | gauge |
-| `mssql_suspect_pages_total` | `msdb.dbo.suspect_pages` | gauge |
-| `mssql_db_not_online_count` | `sys.databases` | gauge |
-| `mssql_db_config_drift_count` (label `issue`) | `sys.databases` (`auto_close`, `auto_shrink`, `page_verify_not_checksum`) | gauge |
-| `mssql_security_errors_ring_buffer` | `sys.dm_os_ring_buffers` (`RING_BUFFER_SECURITY_ERROR`) | gauge |
-
-The 30-day forecast uses `predict_linear(mssql_volume_available_bytes[6h], 30 * 86400)`. It is only meaningful once Prometheus has some history, and it assumes the last 6 hours continue in a straight line. Prometheus retention is 30 days.
-
-## Permissions
-
-`scripts/create-monitoring-login.sql` grants `CONNECT SQL`, `VIEW SERVER STATE`, `VIEW ANY DEFINITION` and `CONNECT ANY DATABASE`, then creates the `sql_exporter_mon` user and grants `VIEW DATABASE STATE` in each online, writable user database. In `msdb` it creates the user, adds it to `SQLAgentReaderRole`, and grants `SELECT` on `dbo.backupset` and `dbo.suspect_pages`. The login is never made a member of `sysadmin` or `securityadmin`.
-
-- Query Store views need `VIEW DATABASE STATE` (SQL Server 2016-2019) or `VIEW DATABASE PERFORMANCE STATE` (SQL Server 2022+). `VIEW SERVER STATE` covers `VIEW SERVER PERFORMANCE STATE`.
-- `CONNECT ANY DATABASE` lets the login enter every database, including databases created later, without any permission inside them beyond connecting. That also covers AG secondary replicas, where the databases are read-only and `CREATE USER` is not allowed. The per-database loop skips read-only databases; users created on the primary are copied to the secondary with the database.
-- `tempdb.sys.dm_db_file_space_usage`, `sys.dm_os_volume_stats` and `sys.dm_db_log_info` are covered by `VIEW SERVER STATE`.
-- SQL Agent job tables need `SQLAgentReaderRole` in `msdb`; backup history and suspect pages need `SELECT` on those two `msdb` tables.
-- Deadlock graphs, failed logins and important errors are read from the built-in `system_health` Extended Events session and from `sys.dm_os_ring_buffers`, which need only `VIEW SERVER STATE`. `xp_readerrorlog` is not used because it needs `sysadmin` (or `securityadmin`).
-
-If the login was created with an earlier version of the script, re-run the new script on sql1 and sql2. If the login already exists, leave the password placeholder as it is; the existing password is kept.
+`sys.dm_db_stats_properties` needs `SELECT` on the table (or `db_owner`/`db_ddladmin`), so the Stale Statistics panel falls back to `sys.sysindexes.rowmodctr` for the modification counter, and `rows_sampled` stays empty without that extra right. If you add or restore databases, re-run the script so they get `VIEW DATABASE STATE`.
 
 ## Passwords and the connection string
 
-sql_exporter 0.25 does **not** expand `${VAR}` inside `sql_exporter.yml`, and environment variables can only override the DSN in single-target mode, not in multi-target `jobs` mode. So the committed config contains the placeholder `__SQL_EXPORTER_PASSWORD__`. At container start, `docker-entrypoint.sh` percent-encodes `SQL_EXPORTER_PASSWORD` from `.env`, writes a runtime copy of the config to `/tmp`, and starts the exporter. `.env` is git-ignored. Grafana does expand `${SQL_EXPORTER_PASSWORD}` in provisioning files, and `docker-compose.yml` passes that variable into the Grafana container for the two Microsoft SQL Server datasources. plan-bridge reads the same variable from `.env`.
+sql_exporter does **not** expand `${VAR}` in `sql_exporter.yml`, so the committed config holds the placeholder `__SQL_EXPORTER_PASSWORD__`. At startup, `docker-entrypoint.sh` percent-encodes `SQL_EXPORTER_PASSWORD` from `.env` and writes a runtime copy to `/tmp`. Grafana expands `${SQL_EXPORTER_PASSWORD}` in the datasource provisioning, and plan-bridge reads it from the environment. `.env` is git-ignored and never committed.
 
-DSN form (go-mssqldb URL format, parsed through dburl):
+## Verification and CI
 
+**CI** (`.github/workflows/ci.yml`, on every push and PR) runs:
+
+- `sql_exporter --config.check` on `sql_exporter.yml` + all collectors, using the pinned image
+- `promtool check config prometheus/prometheus.yml`, using the pinned image
+- `tools/ci/validate_repo.py`, which checks:
+  - dashboard JSON is valid, UIDs are unique, and every dashboard has panels and queries
+  - the top tab bar is identical on every dashboard, and every tab resolves to a dashboard
+  - every `mssql_*` metric used by a panel or alert exists in a collector
+  - alerting YAML: unique rule UIDs, conditions and refIds, severities, contact points and receivers, and no unescaped `$`
+  - collector YAML and Docker Compose image pinning
+- `docker compose config`
+- Python syntax checks, plus plan-bridge route and unit tests (`plan-bridge/test_app.py`)
+
+**Live verification against the lab** runs inside plan-bridge, so nothing is installed on the host:
+
+```powershell
+docker cp tools/verify_live.py plan-bridge:/tmp/verify_live.py
+docker cp grafana/dashboards plan-bridge:/tmp/dashboards
+docker exec plan-bridge python /tmp/verify_live.py --demo-workload 60 --wait-demo
 ```
-sqlserver://sql_exporter_mon:<password>@10.0.0.11:1433?database=master&encrypt=true&trustservercertificate=true&app+name=sql_exporter
-```
 
-Parameter names are case-insensitive, so `TrustServerCertificate=true` is equivalent to `trustservercertificate=true`.
+It runs every dashboard query through Grafana's `/api/ds/query` on sql1 and sql2. It also checks every new Prometheus metric, the provisioned alert rules and their health, `/live-plan` and the alert webhook. `--demo-workload` creates harmless activity on sql1 as the monitoring login: hash-aggregate queries over `sys.all_objects` that take a real memory grant, and a blocking chain built from `sp_getapplock` application locks. No user data is touched.
+
+**Screenshots** in `docs/screenshots` are regenerated with `powershell -ExecutionPolicy Bypass -File tools\capture-screenshots.ps1`. The script uses headless Microsoft Edge and briefly enables anonymous read-only Grafana access (`tools/docker-compose.screenshots.yml`), then switches it off again.
 
 ## Notes and caveats
 
-- **Network reachability.** The containers must be able to reach `10.0.0.11` and `10.0.0.12` on TCP 1433. Docker Desktop routes through the Windows host, and the Windows host reaches the lab via `vEthernet (RAF-ClusterNet)`. If `up` stays 0, check from Windows with `Test-NetConnection 10.0.0.11 -Port 1433`, and check the Windows firewall and SQL Server's TCP/IP setting.
-- **Always On.** With no availability group the AG query returns no rows, which is not an error. Each replica reports the queues it knows about, so the dashboard uses `max by (ag_name, replica, db)` to avoid counting the same queue twice.
-- **Counter resets.** Wait stats, performance counters and file stats reset when SQL Server restarts. They are exported as counters, and `rate()` handles the reset.
-- **Image tags.** `latest` is convenient for a lab. For a reproducible showcase, pin versions, for example `burningalchemist/sql_exporter:0.25.1`.
-- Validate the exporter config without starting anything:
-  ```powershell
-  docker compose run --rm --entrypoint /bin/sql_exporter sql_exporter --config.check --config.file=/etc/sql_exporter/sql_exporter.yml
-  ```
-  This checks the template as written, with the placeholder still in the password position. The YAML structure is what gets validated.
+- **Network.** The containers must reach 10.0.0.11 and 10.0.0.12 on TCP 1433 through the Windows host (`vEthernet (RAF-ClusterNet)`). If `up` is 0, test from Windows with `Test-NetConnection 10.0.0.11 -Port 1433`.
+- **Always On perspective.** A primary sees every replica, but a secondary sees only itself. Dashboards aggregate with `max by (replica, db)`, and RPO is reported by the primary. Standalone instances return no AG rows, which is not an error.
+- **Backups on AG secondaries.** Backup history lives in the `msdb` of the replica that took the backup, so judge AG databases on the primary.
+- **Resets on restart.** Wait stats, index usage, operational and missing-index DMVs all reset when SQL Server restarts, which is why the Index & Stats tab shows the uptime banner.
+- **Failed logins** come from the `dba_observability_audit` ring buffer (error 18456 / 18452 with client host and app). `system_health` only captures severity 20+.
+
+## License
+
+[MIT](LICENSE) © 2026 Richard Armstrong-Finnerty

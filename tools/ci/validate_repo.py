@@ -1,0 +1,261 @@
+#!/usr/bin/env python3
+"""Static validation for the SQL Server observability stack (used by CI).
+
+Checks Grafana dashboards, the top navigation bar, Grafana alerting provisioning,
+datasource provisioning, sql_exporter collectors, Docker Compose image pinning,
+and that every mssql_* metric used by a dashboard or alert rule is actually
+produced by a collector. Exit code 1 on any failure.
+
+    pip install pyyaml && python tools/ci/validate_repo.py
+"""
+from __future__ import annotations
+
+import glob
+import json
+import os
+import re
+import sys
+
+import yaml
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+ERRORS: list[str] = []
+METRIC_RE = re.compile(r"\bmssql_[a-z0-9_]+\b")
+
+
+def err(msg: str) -> None:
+    ERRORS.append(msg)
+
+
+def rel(path: str) -> str:
+    return os.path.relpath(path, ROOT).replace(os.sep, "/")
+
+
+def load_yaml(path: str):
+    with open(path, encoding="utf-8") as fh:
+        return yaml.safe_load(fh)
+
+
+# ------------------------------------------------------------------ collectors
+def check_collectors() -> set[str]:
+    metrics: set[str] = set()
+    names: set[str] = set()
+    for path in sorted(glob.glob(os.path.join(ROOT, "sql_exporter", "collectors", "*.collector.yml"))):
+        doc = load_yaml(path)
+        name = doc.get("collector_name")
+        if not name:
+            err(f"{rel(path)}: missing collector_name")
+            continue
+        if name in names:
+            err(f"{rel(path)}: duplicate collector_name {name}")
+        names.add(name)
+        queries = {q.get("query_name"): q for q in doc.get("queries") or []}
+        for q in queries.values():
+            if not (q.get("query") or "").strip():
+                err(f"{rel(path)}: query {q.get('query_name')} is empty")
+        for m in doc.get("metrics") or []:
+            mn = m.get("metric_name", "?")
+            for key in ("metric_name", "type", "help", "values"):
+                if not m.get(key):
+                    err(f"{rel(path)}: metric {mn} missing {key}")
+            if m.get("type") not in ("gauge", "counter"):
+                err(f"{rel(path)}: metric {mn} has type {m.get('type')}")
+            if not m.get("query") and m.get("query_ref") not in queries:
+                err(f"{rel(path)}: metric {mn} has no query and an unknown query_ref {m.get('query_ref')}")
+            if mn in metrics:
+                err(f"{rel(path)}: duplicate metric {mn}")
+            metrics.add(mn)
+    cfg = load_yaml(os.path.join(ROOT, "sql_exporter", "sql_exporter.yml"))
+    for job in cfg.get("jobs") or []:
+        for c in job.get("collectors") or []:
+            if c not in names:
+                err(f"sql_exporter/sql_exporter.yml: job {job.get('job_name')} uses unknown collector {c}")
+    unused = names - {c for job in cfg.get("jobs") or [] for c in job.get("collectors") or []}
+    for c in sorted(unused):
+        err(f"sql_exporter/sql_exporter.yml: collector {c} is defined but not used by any job")
+    return metrics
+
+
+# ------------------------------------------------------------------ dashboards
+def iter_panels(panels):
+    for p in panels or []:
+        yield p
+        yield from iter_panels(p.get("panels"))
+
+
+def check_dashboards(metrics: set[str]) -> None:
+    paths = sorted(glob.glob(os.path.join(ROOT, "grafana", "dashboards", "*.json")))
+    if not paths:
+        err("no dashboards found")
+    dashes = {}
+    for path in paths:
+        try:
+            with open(path, encoding="utf-8") as fh:
+                d = json.load(fh)
+        except ValueError as exc:
+            err(f"{rel(path)}: invalid JSON: {exc}")
+            continue
+        uid = d.get("uid")
+        if not uid or not re.match(r"^[A-Za-z0-9_-]{1,40}$", uid):
+            err(f"{rel(path)}: invalid uid {uid!r}")
+        if uid in dashes:
+            err(f"{rel(path)}: duplicate uid {uid}")
+        dashes[uid] = (path, d)
+    titles = [d.get("title") for _, d in dashes.values()]
+    if len(titles) != len(set(titles)):
+        err("dashboard titles are not unique")
+    reference_links = None
+    for uid, (path, d) in dashes.items():
+        panels = list(iter_panels(d.get("panels")))
+        real = [p for p in panels if p.get("type") != "row"]
+        if not real:
+            err(f"{rel(path)}: has no panels")
+        ids = [p.get("id") for p in panels]
+        if len(ids) != len(set(ids)):
+            err(f"{rel(path)}: duplicate panel ids")
+        for p in real:
+            if p.get("type") == "text":
+                continue
+            targets = p.get("targets") or []
+            if not targets:
+                err(f"{rel(path)}: panel '{p.get('title')}' has no queries")
+            for t in targets:
+                ds = (t.get("datasource") or p.get("datasource") or {}).get("type")
+                if ds == "mssql" and not (t.get("rawSql") or "").strip():
+                    err(f"{rel(path)}: panel '{p.get('title')}' mssql target without rawSql")
+                if ds == "prometheus":
+                    expr = t.get("expr") or ""
+                    if not expr.strip():
+                        err(f"{rel(path)}: panel '{p.get('title')}' prometheus target without expr")
+                    if expr.count("(") != expr.count(")"):
+                        err(f"{rel(path)}: panel '{p.get('title')}' unbalanced parentheses in PromQL")
+                    for m in METRIC_RE.findall(expr):
+                        if m not in metrics:
+                            err(f"{rel(path)}: panel '{p.get('title')}' uses unknown metric {m}")
+        # top navigation bar: identical on every dashboard, every /d/ link resolves
+        links = [(l.get("title"), l.get("url")) for l in d.get("links") or []]
+        if reference_links is None:
+            reference_links = links
+        elif links != reference_links:
+            err(f"{rel(path)}: top navigation links differ from the other dashboards")
+        for title, url in links:
+            m = re.match(r"^/d/([A-Za-z0-9_-]+)", url or "")
+            if m and m.group(1) not in dashes:
+                err(f"{rel(path)}: nav link '{title}' points to unknown dashboard {m.group(1)}")
+    nav_uids = {re.match(r"^/d/([A-Za-z0-9_-]+)", u).group(1) for _, u in (reference_links or []) if (u or "").startswith("/d/")}
+    for uid in dashes:
+        if uid not in nav_uids:
+            err(f"dashboard {uid} is missing from the top navigation bar")
+
+
+# ------------------------------------------------------------------ alerting
+def check_alerting(metrics: set[str]) -> None:
+    base = os.path.join(ROOT, "grafana", "provisioning", "alerting")
+    for path in glob.glob(os.path.join(base, "*.yml")):
+        with open(path, encoding="utf-8") as fh:
+            for n, line in enumerate(fh, 1):
+                code = line.split("#", 1)[0] if line.lstrip().startswith("#") else line
+                if re.search(r"(?<!\$)\$(?!\$)[A-Za-z_{]", code) and not line.lstrip().startswith("#"):
+                    err(f"{rel(path)}:{n}: unescaped $ (Grafana expands environment variables in provisioning files)")
+    rules_doc = load_yaml(os.path.join(base, "alert-rules.yml"))
+    cps_doc = load_yaml(os.path.join(base, "contact-points.yml"))
+    pol_doc = load_yaml(os.path.join(base, "notification-policies.yml"))
+    for doc, name in ((rules_doc, "alert-rules"), (cps_doc, "contact-points"), (pol_doc, "notification-policies")):
+        if (doc or {}).get("apiVersion") != 1:
+            err(f"alerting/{name}.yml: apiVersion must be 1")
+    uids: set[str] = set()
+    count = 0
+    for g in rules_doc.get("groups") or []:
+        for key in ("orgId", "name", "folder", "interval", "rules"):
+            if key not in g:
+                err(f"alert group {g.get('name')}: missing {key}")
+        for r in g.get("rules") or []:
+            count += 1
+            uid = r.get("uid", "")
+            if not re.match(r"^[A-Za-z0-9_-]{1,40}$", uid):
+                err(f"alert rule {r.get('title')}: invalid uid {uid!r}")
+            if uid in uids:
+                err(f"alert rule {uid}: duplicate uid")
+            uids.add(uid)
+            refs = {d.get("refId"): d for d in r.get("data") or []}
+            if r.get("condition") not in refs:
+                err(f"alert rule {uid}: condition {r.get('condition')} is not a refId")
+            for d in refs.values():
+                if d.get("datasourceUid") not in ("prometheus", "__expr__"):
+                    err(f"alert rule {uid}: unknown datasourceUid {d.get('datasourceUid')}")
+                model = d.get("model") or {}
+                if d.get("datasourceUid") == "__expr__" and model.get("expression") not in refs:
+                    err(f"alert rule {uid}: expression refers to unknown refId {model.get('expression')}")
+                for m in METRIC_RE.findall(model.get("expr") or ""):
+                    if m not in metrics:
+                        err(f"alert rule {uid}: uses unknown metric {m}")
+            for key in ("title", "for", "noDataState", "execErrState"):
+                if key not in r:
+                    err(f"alert rule {uid}: missing {key}")
+            if not (r.get("labels") or {}).get("severity"):
+                err(f"alert rule {uid}: missing severity label")
+            if not (r.get("annotations") or {}).get("summary"):
+                err(f"alert rule {uid}: missing summary annotation")
+    if count < 8:
+        err(f"expected at least 8 alert rules, found {count}")
+    receivers = {cp.get("name") for cp in cps_doc.get("contactPoints") or []}
+    for cp in cps_doc.get("contactPoints") or []:
+        for rcv in cp.get("receivers") or []:
+            url = (rcv.get("settings") or {}).get("url", "")
+            if rcv.get("type") in ("slack", "teams", "webhook") and not url:
+                err(f"contact point {cp.get('name')}: {rcv.get('type')} receiver without url")
+            if "example" in url or "XXXX" in url:
+                err(f"contact point {cp.get('name')}: placeholder url {url}")
+
+    def walk(route):
+        if route.get("receiver") and route["receiver"] not in receivers:
+            err(f"notification policy uses unknown receiver {route['receiver']}")
+        for child in route.get("routes") or []:
+            walk(child)
+
+    for pol in pol_doc.get("policies") or []:
+        walk(pol)
+
+
+# ------------------------------------------------------------------ compose & datasources
+def check_compose() -> None:
+    doc = load_yaml(os.path.join(ROOT, "docker-compose.yml"))
+    for name, svc in (doc.get("services") or {}).items():
+        image = svc.get("image", "")
+        if "build" in svc:
+            ctx = svc["build"] if isinstance(svc["build"], str) else svc["build"].get("context", ".")
+            dockerfile = os.path.join(ROOT, ctx, "Dockerfile")
+            if not os.path.isfile(dockerfile):
+                err(f"docker-compose.yml: service {name} build context has no Dockerfile")
+            else:
+                with open(dockerfile, encoding="utf-8") as fh:
+                    for line in fh:
+                        if line.upper().startswith("FROM ") and (":" not in line or line.strip().endswith(":latest")):
+                            err(f"{rel(dockerfile)}: base image is not pinned: {line.strip()}")
+            continue
+        if not image or ":" not in image or image.endswith(":latest"):
+            err(f"docker-compose.yml: service {name} image is not pinned to a version: {image!r}")
+    for path in glob.glob(os.path.join(ROOT, "grafana", "provisioning", "datasources", "*.yml")):
+        d = load_yaml(path)
+        for ds in d.get("datasources") or []:
+            if not ds.get("uid") or not ds.get("type"):
+                err(f"{rel(path)}: datasource without uid/type")
+
+
+def main() -> int:
+    metrics = check_collectors()
+    check_dashboards(metrics)
+    check_alerting(metrics)
+    check_compose()
+    if ERRORS:
+        print(f"{len(ERRORS)} problem(s):")
+        for e in ERRORS:
+            print("  - " + e)
+        return 1
+    print(f"OK: {len(metrics)} metrics, "
+          f"{len(glob.glob(os.path.join(ROOT, 'grafana', 'dashboards', '*.json')))} dashboards, alerting and compose valid")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

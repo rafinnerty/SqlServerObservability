@@ -1,0 +1,918 @@
+{
+  "uid": "index-statistics-health",
+  "title": "SQL Server Index & Statistics Health",
+  "description": "Stale statistics, unused write-heavy indexes, hot-page lock/latch contention and filtered missing-index candidates for the selected database, with an uptime banner because index usage DMVs reset on restart.",
+  "tags": [
+    "sql-server",
+    "indexes",
+    "statistics",
+    "tuning"
+  ],
+  "timezone": "browser",
+  "editable": true,
+  "graphTooltip": 1,
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "5m",
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "timepicker": {},
+  "fiscalYearStartMonth": 0,
+  "liveNow": false,
+  "weekStart": "",
+  "links": [
+    {
+      "title": "Overview",
+      "type": "link",
+      "url": "/d/sql-server-overview",
+      "icon": "dashboard",
+      "keepTime": true,
+      "includeVars": true,
+      "targetBlank": false,
+      "tooltip": "",
+      "asDropdown": false,
+      "tags": []
+    },
+    {
+      "title": "Live Activity",
+      "type": "link",
+      "url": "/d/live-activity-memory-grants",
+      "icon": "dashboard",
+      "keepTime": true,
+      "includeVars": true,
+      "targetBlank": false,
+      "tooltip": "",
+      "asDropdown": false,
+      "tags": []
+    },
+    {
+      "title": "Query Store",
+      "type": "link",
+      "url": "/d/query-store-drilldown",
+      "icon": "dashboard",
+      "keepTime": true,
+      "includeVars": true,
+      "targetBlank": false,
+      "tooltip": "",
+      "asDropdown": false,
+      "tags": []
+    },
+    {
+      "title": "Index & Stats",
+      "type": "link",
+      "url": "/d/index-statistics-health",
+      "icon": "dashboard",
+      "keepTime": true,
+      "includeVars": true,
+      "targetBlank": false,
+      "tooltip": "",
+      "asDropdown": false,
+      "tags": []
+    },
+    {
+      "title": "Storage",
+      "type": "link",
+      "url": "/d/storage-capacity-trending",
+      "icon": "dashboard",
+      "keepTime": true,
+      "includeVars": true,
+      "targetBlank": false,
+      "tooltip": "",
+      "asDropdown": false,
+      "tags": []
+    },
+    {
+      "title": "Always On",
+      "type": "link",
+      "url": "/d/always-on-ag-deep-dive",
+      "icon": "dashboard",
+      "keepTime": true,
+      "includeVars": true,
+      "targetBlank": false,
+      "tooltip": "",
+      "asDropdown": false,
+      "tags": []
+    },
+    {
+      "title": "Ops & Deadlocks",
+      "type": "link",
+      "url": "/d/ops-security-deadlocks",
+      "icon": "dashboard",
+      "keepTime": true,
+      "includeVars": true,
+      "targetBlank": false,
+      "tooltip": "",
+      "asDropdown": false,
+      "tags": []
+    },
+    {
+      "title": "Security",
+      "type": "link",
+      "url": "/d/security-drift-watch",
+      "icon": "dashboard",
+      "keepTime": true,
+      "includeVars": true,
+      "targetBlank": false,
+      "tooltip": "",
+      "asDropdown": false,
+      "tags": []
+    },
+    {
+      "title": "Alerts",
+      "type": "link",
+      "url": "/alerting/list",
+      "icon": "bolt",
+      "keepTime": false,
+      "includeVars": false,
+      "targetBlank": false,
+      "tooltip": "Provisioned Grafana alert rules",
+      "asDropdown": false,
+      "tags": []
+    },
+    {
+      "title": "Plan Visualizer",
+      "type": "link",
+      "url": "http://localhost:8080/",
+      "icon": "external link",
+      "keepTime": false,
+      "includeVars": false,
+      "targetBlank": true,
+      "tooltip": "plan-bridge: plan_visualizer_v4.html",
+      "asDropdown": false,
+      "tags": []
+    }
+  ],
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "target",
+        "label": "SQL Server (metrics)",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+        },
+        "definition": "label_values(mssql_instance_up, target)",
+        "query": {
+          "qryType": 1,
+          "query": "label_values(mssql_instance_up, target)",
+          "refId": "PrometheusVariableQueryEditor-VariableQuery"
+        },
+        "refresh": 2,
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": true,
+        "sort": 1,
+        "current": {
+          "selected": true,
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "options": [],
+        "hide": 0,
+        "regex": ""
+      },
+      {
+        "name": "ds",
+        "label": "SQL Server (tables)",
+        "type": "datasource",
+        "query": "mssql",
+        "regex": "/^SQL Server - /",
+        "refresh": 1,
+        "current": {},
+        "hide": 0
+      },
+      {
+        "name": "database",
+        "label": "Database",
+        "type": "query",
+        "datasource": {
+          "type": "mssql",
+          "uid": "${ds}"
+        },
+        "definition": "SELECT name FROM sys.databases WHERE database_id > 4 AND state = 0 AND HAS_DBACCESS(name) = 1 ORDER BY name",
+        "query": "SELECT name FROM sys.databases WHERE database_id > 4 AND state = 0 AND HAS_DBACCESS(name) = 1 ORDER BY name",
+        "refresh": 1,
+        "sort": 1,
+        "includeAll": false,
+        "multi": false,
+        "current": {
+          "selected": true,
+          "text": "StackOverflow2013",
+          "value": "StackOverflow2013"
+        },
+        "options": [],
+        "hide": 0,
+        "regex": ""
+      },
+      {
+        "name": "min_impact",
+        "label": "Min missing-index impact %",
+        "type": "custom",
+        "query": "10,25,50,80",
+        "options": [
+          {
+            "text": "10",
+            "value": "10",
+            "selected": false
+          },
+          {
+            "text": "25",
+            "value": "25",
+            "selected": true
+          },
+          {
+            "text": "50",
+            "value": "50",
+            "selected": false
+          },
+          {
+            "text": "80",
+            "value": "80",
+            "selected": false
+          }
+        ],
+        "current": {
+          "text": "25",
+          "value": "25",
+          "selected": true
+        },
+        "includeAll": false,
+        "multi": false,
+        "hide": 0
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "SQL Server Uptime",
+      "description": "mssql_uptime_seconds (Prometheus).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 5,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "mssql_uptime_seconds{target=~\"$target\"}",
+          "legendFormat": "{{target}}",
+          "instant": true,
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "dtdurations",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "orange",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 3024000
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "n/a",
+                  "color": "text"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "auto",
+        "justifyMode": "auto",
+        "wideLayout": true,
+        "showPercentChange": false
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Started (local server time)",
+      "description": "sys.dm_os_sys_info.sqlserver_start_time on the selected table datasource.",
+      "datasource": {
+        "type": "mssql",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 5,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "mssql",
+            "uid": "${ds}"
+          },
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true,
+          "rawSql": "-- Uptime banner: index usage DMVs reset whenever SQL Server restarts.\nSELECT\n    CONVERT(varchar(16), i.sqlserver_start_time, 120) AS started,\n    CONCAT(DATEDIFF(second, i.sqlserver_start_time, SYSDATETIME()) / 86400, N' d ',\n           (DATEDIFF(second, i.sqlserver_start_time, SYSDATETIME()) % 86400) / 3600, N' h') AS uptime,\n    CASE WHEN DATEDIFF(day, i.sqlserver_start_time, SYSDATETIME()) >= 35\n         THEN N'OK - usage stats cover ' + CAST(DATEDIFF(day, i.sqlserver_start_time, SYSDATETIME()) AS nvarchar(10)) + N' days (a full month-end cycle)'\n         ELSE N'CAUTION - only ' + CAST(DATEDIFF(day, i.sqlserver_start_time, SYSDATETIME()) AS nvarchar(10)) + N' days of index usage: month-end jobs may not have run yet. Do NOT drop indexes on zero reads alone.'\n    END AS verdict\nFROM sys.dm_os_sys_info AS i;\n",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "n/a",
+                  "color": "text"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/^started$/",
+          "values": false
+        },
+        "colorMode": "none",
+        "graphMode": "none",
+        "textMode": "value",
+        "orientation": "auto",
+        "justifyMode": "auto",
+        "wideLayout": true,
+        "showPercentChange": false
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Index usage stats coverage",
+      "description": "Index usage DMVs (sys.dm_db_index_usage_stats, operational and missing-index stats) reset when SQL Server restarts. Less than ~35 days of uptime means a month-end index can look unused.",
+      "datasource": {
+        "type": "mssql",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 9,
+        "y": 0,
+        "w": 15,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "mssql",
+            "uid": "${ds}"
+          },
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true,
+          "rawSql": "-- Uptime banner: index usage DMVs reset whenever SQL Server restarts.\nSELECT\n    CONVERT(varchar(16), i.sqlserver_start_time, 120) AS started,\n    CONCAT(DATEDIFF(second, i.sqlserver_start_time, SYSDATETIME()) / 86400, N' d ',\n           (DATEDIFF(second, i.sqlserver_start_time, SYSDATETIME()) % 86400) / 3600, N' h') AS uptime,\n    CASE WHEN DATEDIFF(day, i.sqlserver_start_time, SYSDATETIME()) >= 35\n         THEN N'OK - usage stats cover ' + CAST(DATEDIFF(day, i.sqlserver_start_time, SYSDATETIME()) AS nvarchar(10)) + N' days (a full month-end cycle)'\n         ELSE N'CAUTION - only ' + CAST(DATEDIFF(day, i.sqlserver_start_time, SYSDATETIME()) AS nvarchar(10)) + N' days of index usage: month-end jobs may not have run yet. Do NOT drop indexes on zero reads alone.'\n    END AS verdict\nFROM sys.dm_os_sys_info AS i;\n",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "regex",
+              "options": {
+                "pattern": "^OK.*",
+                "result": {
+                  "color": "green",
+                  "index": 0
+                }
+              }
+            },
+            {
+              "type": "regex",
+              "options": {
+                "pattern": "^CAUTION.*",
+                "result": {
+                  "color": "orange",
+                  "index": 1
+                }
+              }
+            },
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "n/a",
+                  "color": "text"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/^verdict$/",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "orientation": "auto",
+        "justifyMode": "auto",
+        "wideLayout": true,
+        "showPercentChange": false
+      }
+    },
+    {
+      "id": 4,
+      "type": "table",
+      "title": "Stale Statistics",
+      "description": "sys.dm_db_stats_properties (falls back to sys.sysindexes.rowmodctr when the login cannot read the statistics header): modifications since the last update vs the SQL Server 2016+ dynamic auto-update threshold MIN(500 + 20%, SQRT(1000 x rows)). STALE = past the threshold; also lists stats older than 30 days.",
+      "datasource": {
+        "type": "mssql",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 24,
+        "h": 9
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "mssql",
+            "uid": "${ds}"
+          },
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true,
+          "rawSql": "-- Stale statistics: modifications since the last update vs the SQL Server 2016+ dynamic threshold.\n-- Runs inside the selected database via <db>.sys.sp_executesql (least privilege: VIEW DATABASE STATE / VIEW ANY DEFINITION).\nSET NOCOUNT ON;\nDECLARE @db sysname = ${database:sqlstring};\nIF DB_ID(@db) IS NULL OR HAS_DBACCESS(@db) = 0 OR DATABASEPROPERTYEX(@db, 'Status') <> 'ONLINE'\nBEGIN\n    SELECT N'Database ' + ISNULL(@db, N'(none)') + N' is not accessible on this instance (not online, not readable, or an AG secondary).' AS message;\n    RETURN;\nEND;\nDECLARE @proc nvarchar(400) = QUOTENAME(@db) + N'.sys.sp_executesql';\nDECLARE @sql nvarchar(max) = N'\nSELECT TOP (100)\n    OBJECT_SCHEMA_NAME(s.object_id) + N''.'' + OBJECT_NAME(s.object_id)        AS [table],\n    s.name                                                                  AS stat_name,\n    CASE WHEN s.auto_created = 1 THEN N''auto'' WHEN s.user_created = 1 THEN N''user'' ELSE N''index'' END AS stat_type,\n    COALESCE(sp.last_updated, STATS_DATE(s.object_id, s.stats_id))          AS last_updated,\n    DATEDIFF(day, COALESCE(sp.last_updated, STATS_DATE(s.object_id, s.stats_id)), SYSDATETIME()) AS days_old,\n    COALESCE(sp.rows, pr.row_count)                                         AS [rows],\n    sp.rows_sampled,\n    CAST(100.0 * sp.rows_sampled / NULLIF(sp.rows, 0) AS decimal(6, 2))      AS sample_pct,\n    m.modification_counter,\n    CAST(100.0 * m.modification_counter / NULLIF(COALESCE(sp.rows, pr.row_count), 0) AS decimal(12, 2)) AS pct_modified,\n    CAST(th.threshold AS bigint)                                            AS auto_update_threshold,\n    CASE WHEN m.modification_counter >= th.threshold THEN N''STALE'' ELSE N''ok'' END AS verdict,\n    N''UPDATE STATISTICS '' + QUOTENAME(OBJECT_SCHEMA_NAME(s.object_id)) + N''.'' + QUOTENAME(OBJECT_NAME(s.object_id))\n        + N'' '' + QUOTENAME(s.name) + N'';''                                 AS fix_preview\nFROM sys.stats AS s\nINNER JOIN sys.objects AS o ON o.object_id = s.object_id AND o.type = ''U'' AND o.is_ms_shipped = 0\nOUTER APPLY sys.dm_db_stats_properties(s.object_id, s.stats_id) AS sp\nOUTER APPLY (SELECT SUM(ps.row_count) AS row_count FROM sys.dm_db_partition_stats AS ps\n             WHERE ps.object_id = s.object_id AND ps.index_id IN (0, 1)) AS pr\nLEFT JOIN sys.sysindexes AS si ON si.id = s.object_id AND si.indid = s.stats_id\nCROSS APPLY (SELECT CAST(COALESCE(sp.modification_counter, si.rowmodctr, 0) AS bigint) AS modification_counter) AS m\nCROSS APPLY (SELECT CASE WHEN SQRT(1000.0 * COALESCE(sp.rows, pr.row_count, 0)) < 500 + 0.2 * COALESCE(sp.rows, pr.row_count, 0)\n                         THEN SQRT(1000.0 * COALESCE(sp.rows, pr.row_count, 0))\n                         ELSE 500 + 0.2 * COALESCE(sp.rows, pr.row_count, 0) END AS threshold) AS th\nWHERE m.modification_counter > 0\n   OR COALESCE(sp.last_updated, STATS_DATE(s.object_id, s.stats_id)) < DATEADD(day, -30, SYSDATETIME())\nORDER BY m.modification_counter * 1.0 / NULLIF(th.threshold, 0) DESC, days_old DESC;';\nEXEC @proc @sql;\n",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true,
+            "inspect": true,
+            "cellOptions": {
+              "type": "auto"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "verdict"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "STALE": {
+                        "color": "red",
+                        "index": 0
+                      },
+                      "ok": {
+                        "color": "green",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "pct_modified"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "gauge",
+                  "mode": "basic"
+                }
+              },
+              {
+                "id": "max",
+                "value": 20
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 10
+                    },
+                    {
+                      "color": "red",
+                      "value": 16
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "fix_preview"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 420
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false,
+          "reducer": [
+            "sum"
+          ],
+          "fields": ""
+        },
+        "sortBy": []
+      }
+    },
+    {
+      "id": 5,
+      "type": "table",
+      "title": "Unused Write-Heavy Indexes",
+      "description": "Nonclustered indexes with zero seeks/scans/lookups since the last restart (sys.dm_db_index_usage_stats), ranked by writes then size. Check the uptime banner first; a drop preview is shown for review only.",
+      "datasource": {
+        "type": "mssql",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 13,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "mssql",
+            "uid": "${ds}"
+          },
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true,
+          "rawSql": "-- Unused / write-heavy nonclustered indexes: zero reads since the last restart.\n-- Runs inside the selected database via <db>.sys.sp_executesql (least privilege: VIEW DATABASE STATE / VIEW ANY DEFINITION).\nSET NOCOUNT ON;\nDECLARE @db sysname = ${database:sqlstring};\nIF DB_ID(@db) IS NULL OR HAS_DBACCESS(@db) = 0 OR DATABASEPROPERTYEX(@db, 'Status') <> 'ONLINE'\nBEGIN\n    SELECT N'Database ' + ISNULL(@db, N'(none)') + N' is not accessible on this instance (not online, not readable, or an AG secondary).' AS message;\n    RETURN;\nEND;\nDECLARE @proc nvarchar(400) = QUOTENAME(@db) + N'.sys.sp_executesql';\nDECLARE @sql nvarchar(max) = N'\nSELECT TOP (100)\n    OBJECT_SCHEMA_NAME(i.object_id) + N''.'' + OBJECT_NAME(i.object_id)        AS [table],\n    i.name                                                                  AS index_name,\n    i.type_desc                                                             AS index_type,\n    ISNULL(us.user_updates, 0)                                              AS user_updates,\n    ISNULL(us.user_seeks + us.user_scans + us.user_lookups, 0)              AS user_reads,\n    us.last_user_update,\n    CAST(sz.used_pages * 8 / 1024.0 AS decimal(18, 1))                      AS size_mb,\n    sz.row_count                                                            AS [rows],\n    CASE WHEN ISNULL(us.user_updates, 0) >= 1000 THEN N''write-heavy, never read''\n         WHEN ISNULL(us.user_updates, 0) > 0 THEN N''written, never read''\n         ELSE N''untouched since restart'' END                               AS verdict,\n    N''-- review first: DROP INDEX '' + QUOTENAME(i.name) + N'' ON '' + QUOTENAME(OBJECT_SCHEMA_NAME(i.object_id))\n        + N''.'' + QUOTENAME(OBJECT_NAME(i.object_id)) + N'';''               AS drop_preview\nFROM sys.indexes AS i\nINNER JOIN sys.objects AS o ON o.object_id = i.object_id AND o.type = ''U'' AND o.is_ms_shipped = 0\nLEFT JOIN sys.dm_db_index_usage_stats AS us\n       ON us.database_id = DB_ID() AND us.object_id = i.object_id AND us.index_id = i.index_id\nOUTER APPLY (SELECT SUM(ps.used_page_count) AS used_pages, SUM(ps.row_count) AS row_count\n             FROM sys.dm_db_partition_stats AS ps\n             WHERE ps.object_id = i.object_id AND ps.index_id = i.index_id) AS sz\nWHERE i.index_id > 1\n  AND i.type IN (2, 6)\n  AND i.is_primary_key = 0\n  AND i.is_unique_constraint = 0\n  AND i.is_disabled = 0\n  AND ISNULL(us.user_seeks + us.user_scans + us.user_lookups, 0) = 0\nORDER BY user_updates DESC, size_mb DESC;';\nEXEC @proc @sql;\n",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true,
+            "inspect": true,
+            "cellOptions": {
+              "type": "auto"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "verdict"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "write-heavy, never read": {
+                        "color": "red",
+                        "index": 0
+                      },
+                      "written, never read": {
+                        "color": "orange",
+                        "index": 1
+                      },
+                      "untouched since restart": {
+                        "color": "text",
+                        "index": 2
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "drop_preview"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 420
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false,
+          "reducer": [
+            "sum"
+          ],
+          "fields": ""
+        },
+        "sortBy": []
+      }
+    },
+    {
+      "id": 6,
+      "type": "table",
+      "title": "Hot-Page Lock & Latch Contention",
+      "description": "sys.dm_db_index_operational_stats: row/page lock waits, PAGELATCH (in-memory hot pages, e.g. last-page insert) and PAGEIOLATCH (I/O) waits and lock escalations per index since restart.",
+      "datasource": {
+        "type": "mssql",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 21,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "mssql",
+            "uid": "${ds}"
+          },
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true,
+          "rawSql": "-- Hot-page lock & latch contention per index (sys.dm_db_index_operational_stats, since restart).\n-- Runs inside the selected database via <db>.sys.sp_executesql (least privilege: VIEW DATABASE STATE / VIEW ANY DEFINITION).\nSET NOCOUNT ON;\nDECLARE @db sysname = ${database:sqlstring};\nIF DB_ID(@db) IS NULL OR HAS_DBACCESS(@db) = 0 OR DATABASEPROPERTYEX(@db, 'Status') <> 'ONLINE'\nBEGIN\n    SELECT N'Database ' + ISNULL(@db, N'(none)') + N' is not accessible on this instance (not online, not readable, or an AG secondary).' AS message;\n    RETURN;\nEND;\nDECLARE @proc nvarchar(400) = QUOTENAME(@db) + N'.sys.sp_executesql';\nDECLARE @sql nvarchar(max) = N'\nSELECT TOP (50)\n    OBJECT_SCHEMA_NAME(os.object_id) + N''.'' + OBJECT_NAME(os.object_id)      AS [table],\n    ISNULL(i.name, N''(heap)'')                                               AS index_name,\n    SUM(os.row_lock_wait_count)                                             AS row_lock_waits,\n    SUM(os.row_lock_wait_in_ms)                                             AS row_lock_wait_ms,\n    SUM(os.page_lock_wait_count)                                            AS page_lock_waits,\n    SUM(os.page_lock_wait_in_ms)                                            AS page_lock_wait_ms,\n    SUM(os.page_latch_wait_count)                                           AS page_latch_waits,\n    SUM(os.page_latch_wait_in_ms)                                           AS page_latch_wait_ms,\n    SUM(os.page_io_latch_wait_count)                                        AS io_latch_waits,\n    SUM(os.page_io_latch_wait_in_ms)                                        AS io_latch_wait_ms,\n    SUM(os.tree_page_latch_wait_count)                                      AS tree_latch_waits,\n    SUM(os.index_lock_promotion_count)                                      AS lock_escalations,\n    SUM(os.leaf_insert_count)                                               AS leaf_inserts,\n    SUM(os.row_lock_wait_in_ms + os.page_lock_wait_in_ms + os.page_latch_wait_in_ms + os.page_io_latch_wait_in_ms) AS total_wait_ms\nFROM sys.dm_db_index_operational_stats(DB_ID(), NULL, NULL, NULL) AS os\nINNER JOIN sys.objects AS o ON o.object_id = os.object_id AND o.is_ms_shipped = 0\nLEFT JOIN sys.indexes AS i ON i.object_id = os.object_id AND i.index_id = os.index_id\nGROUP BY os.object_id, i.name\nHAVING SUM(os.row_lock_wait_in_ms + os.page_lock_wait_in_ms + os.page_latch_wait_in_ms + os.page_io_latch_wait_in_ms) > 0\n    OR SUM(os.page_latch_wait_count + os.page_io_latch_wait_count + os.row_lock_wait_count + os.page_lock_wait_count) > 0\nORDER BY total_wait_ms DESC;';\nEXEC @proc @sql;\n",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true,
+            "inspect": true,
+            "cellOptions": {
+              "type": "auto"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "total_wait_ms"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "gauge",
+                  "mode": "basic"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 50
+                    },
+                    {
+                      "color": "red",
+                      "value": 80
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false,
+          "reducer": [
+            "sum"
+          ],
+          "fields": ""
+        },
+        "sortBy": []
+      }
+    },
+    {
+      "id": 7,
+      "type": "table",
+      "title": "Missing-Index Candidates (filtered)",
+      "description": "sys.dm_db_missing_index_* for the selected database, filtered to avg impact >= $min_impact % and at least 2 seeks/scans, ranked by improvement measure (cost x impact x uses). Review overlaps with existing indexes before creating anything.",
+      "datasource": {
+        "type": "mssql",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 29,
+        "w": 24,
+        "h": 9
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "mssql",
+            "uid": "${ds}"
+          },
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true,
+          "rawSql": "-- Missing-index candidates for the selected database, filtered for meaningful impact.\n-- Server-level DMVs (VIEW SERVER STATE). Treat as hints: merge overlapping suggestions and test before creating.\nSET NOCOUNT ON;\nDECLARE @db sysname = ${database:sqlstring};\nDECLARE @min_impact float = ${min_impact};\nSELECT TOP (50)\n    CAST(gs.avg_total_user_cost * (gs.avg_user_impact / 100.0) * (gs.user_seeks + gs.user_scans) AS decimal(18, 1)) AS improvement_measure,\n    PARSENAME(d.statement, 2) + N'.' + PARSENAME(d.statement, 1)            AS [table],\n    gs.user_seeks,\n    gs.user_scans,\n    CAST(gs.avg_user_impact AS decimal(5, 1))                               AS avg_impact_pct,\n    CAST(gs.avg_total_user_cost AS decimal(18, 2))                          AS avg_query_cost,\n    gs.last_user_seek,\n    d.equality_columns,\n    d.inequality_columns,\n    d.included_columns,\n    N'CREATE NONCLUSTERED INDEX ' + QUOTENAME(LEFT(N'IX_' + PARSENAME(d.statement, 1) + N'_'\n        + REPLACE(REPLACE(REPLACE(REPLACE(ISNULL(d.equality_columns, N'') + ISNULL(N'_' + d.inequality_columns, N''), N'[', N''), N']', N''), N', ', N'_'), N' ', N''), 128))\n        + N' ON ' + d.statement\n        + N' (' + ISNULL(d.equality_columns, N'')\n        + CASE WHEN d.equality_columns IS NOT NULL AND d.inequality_columns IS NOT NULL THEN N', ' ELSE N'' END\n        + ISNULL(d.inequality_columns, N'') + N')'\n        + ISNULL(N' INCLUDE (' + d.included_columns + N')', N'') + N';'     AS create_index_preview\nFROM sys.dm_db_missing_index_groups AS g\nINNER JOIN sys.dm_db_missing_index_group_stats AS gs ON gs.group_handle = g.index_group_handle\nINNER JOIN sys.dm_db_missing_index_details AS d ON d.index_handle = g.index_handle\nWHERE d.database_id = DB_ID(@db)\n  AND gs.avg_user_impact >= @min_impact\n  AND gs.user_seeks + gs.user_scans >= 2\nORDER BY improvement_measure DESC;\n",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true,
+            "inspect": true,
+            "cellOptions": {
+              "type": "auto"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "create_index_preview"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 560
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false,
+          "reducer": [
+            "sum"
+          ],
+          "fields": ""
+        },
+        "sortBy": []
+      }
+    }
+  ]
+}

@@ -1,0 +1,57 @@
+# Grafana contact points.
+#
+# The default contact point posts to plan-bridge's built-in webhook receiver, so
+# alerting works end to end with no external service: open
+# http://localhost:8080/alerts to see the notifications Grafana sent.
+#
+# To add Slack, Microsoft Teams or email, uncomment an example below, put the
+# real secret in .env (never in Git) and change the receiver in
+# notification-policies.yml. Grafana expands ${VARIABLES} from the container
+# environment, which reads .env via env_file in docker-compose.yml.
+apiVersion: 1
+
+contactPoints:
+  - orgId: 1
+    name: sql-observability-default
+    receivers:
+      - uid: sqlobs-default-webhook
+        type: webhook
+        disableResolveMessage: false
+        settings:
+          url: http://plan-bridge:8080/alerts/webhook
+          httpMethod: POST
+
+  # ---- Slack (incoming webhook) ------------------------------------------------
+  # .env:  SLACK_WEBHOOK_URL=https://hooks.slack.com/services/T000/B000/XXXX
+  # - orgId: 1
+  #   name: slack-dba
+  #   receivers:
+  #     - uid: sqlobs-slack
+  #       type: slack
+  #       settings:
+  #         url: ${SLACK_WEBHOOK_URL}
+  #         recipient: "#dba-alerts"
+  #         title: '{{ template "default.title" . }}'
+  #         text: '{{ template "default.message" . }}'
+
+  # ---- Microsoft Teams (Workflows / Power Automate webhook) -----------------------
+  # .env:  TEAMS_WEBHOOK_URL=https://prod-00.westeurope.logic.azure.com/workflows/...
+  # - orgId: 1
+  #   name: teams-dba
+  #   receivers:
+  #     - uid: sqlobs-teams
+  #       type: teams
+  #       settings:
+  #         url: ${TEAMS_WEBHOOK_URL}
+  #         title: '{{ template "default.title" . }}'
+
+  # ---- Email (needs SMTP: GF_SMTP_ENABLED=true, GF_SMTP_HOST, GF_SMTP_USER,
+  # GF_SMTP_PASSWORD, GF_SMTP_FROM_ADDRESS in .env) ---------------------------------
+  # - orgId: 1
+  #   name: email-dba
+  #   receivers:
+  #     - uid: sqlobs-email
+  #       type: email
+  #       settings:
+  #         addresses: dba-team@example.com
+  #         singleEmail: true

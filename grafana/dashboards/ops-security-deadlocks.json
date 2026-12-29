@@ -25,43 +25,118 @@
       "icon": "dashboard",
       "keepTime": true,
       "includeVars": true,
-      "targetBlank": false
+      "targetBlank": false,
+      "tooltip": "",
+      "asDropdown": false,
+      "tags": []
     },
     {
-      "title": "Query Store & Plans",
+      "title": "Live Activity",
+      "type": "link",
+      "url": "/d/live-activity-memory-grants",
+      "icon": "dashboard",
+      "keepTime": true,
+      "includeVars": true,
+      "targetBlank": false,
+      "tooltip": "",
+      "asDropdown": false,
+      "tags": []
+    },
+    {
+      "title": "Query Store",
       "type": "link",
       "url": "/d/query-store-drilldown",
       "icon": "dashboard",
       "keepTime": true,
       "includeVars": true,
-      "targetBlank": false
+      "targetBlank": false,
+      "tooltip": "",
+      "asDropdown": false,
+      "tags": []
     },
     {
-      "title": "Storage & TempDB",
+      "title": "Index & Stats",
+      "type": "link",
+      "url": "/d/index-statistics-health",
+      "icon": "dashboard",
+      "keepTime": true,
+      "includeVars": true,
+      "targetBlank": false,
+      "tooltip": "",
+      "asDropdown": false,
+      "tags": []
+    },
+    {
+      "title": "Storage",
       "type": "link",
       "url": "/d/storage-capacity-trending",
       "icon": "dashboard",
       "keepTime": true,
       "includeVars": true,
-      "targetBlank": false
+      "targetBlank": false,
+      "tooltip": "",
+      "asDropdown": false,
+      "tags": []
     },
     {
-      "title": "Ops, Security & Deadlocks",
+      "title": "Always On",
+      "type": "link",
+      "url": "/d/always-on-ag-deep-dive",
+      "icon": "dashboard",
+      "keepTime": true,
+      "includeVars": true,
+      "targetBlank": false,
+      "tooltip": "",
+      "asDropdown": false,
+      "tags": []
+    },
+    {
+      "title": "Ops & Deadlocks",
       "type": "link",
       "url": "/d/ops-security-deadlocks",
       "icon": "dashboard",
       "keepTime": true,
       "includeVars": true,
-      "targetBlank": false
+      "targetBlank": false,
+      "tooltip": "",
+      "asDropdown": false,
+      "tags": []
+    },
+    {
+      "title": "Security",
+      "type": "link",
+      "url": "/d/security-drift-watch",
+      "icon": "dashboard",
+      "keepTime": true,
+      "includeVars": true,
+      "targetBlank": false,
+      "tooltip": "",
+      "asDropdown": false,
+      "tags": []
+    },
+    {
+      "title": "Alerts",
+      "type": "link",
+      "url": "/alerting/list",
+      "icon": "bolt",
+      "keepTime": false,
+      "includeVars": false,
+      "targetBlank": false,
+      "tooltip": "Provisioned Grafana alert rules",
+      "asDropdown": false,
+      "tags": []
     },
     {
       "title": "Plan Visualizer",
       "type": "link",
       "url": "http://localhost:8080/",
       "icon": "external link",
-      "keepTime": true,
-      "includeVars": true,
-      "targetBlank": true
+      "keepTime": false,
+      "includeVars": false,
+      "targetBlank": true,
+      "tooltip": "plan-bridge: plan_visualizer_v4.html",
+      "asDropdown": false,
+      "tags": []
     }
   ],
   "templating": {
@@ -867,7 +942,7 @@
           "format": "table",
           "editorMode": "code",
           "rawQuery": true,
-          "rawSql": "-- Sessions involved in blocking right now: blocked requests and their blockers.\n-- Needs VIEW SERVER STATE.\n;WITH blocked AS (\n    SELECT r.session_id, r.blocking_session_id\n    FROM sys.dm_exec_requests AS r\n    WHERE r.blocking_session_id > 0\n),\ninvolved AS (\n    SELECT session_id FROM blocked\n    UNION\n    SELECT blocking_session_id FROM blocked\n)\nSELECT\n    s.session_id,\n    r.blocking_session_id,\n    CASE WHEN EXISTS (SELECT 1 FROM blocked AS b WHERE b.blocking_session_id = s.session_id)\n              AND NOT EXISTS (SELECT 1 FROM blocked AS b WHERE b.session_id = s.session_id)\n         THEN N'HEAD BLOCKER' ELSE N'blocked' END                       AS role,\n    (SELECT COUNT(*) FROM blocked AS b WHERE b.blocking_session_id = s.session_id) AS sessions_blocked,\n    s.login_name,\n    s.host_name,\n    s.program_name,\n    DB_NAME(COALESCE(r.database_id, s.database_id))                     AS [database],\n    COALESCE(r.status, s.status)                                       AS status,\n    r.wait_type,\n    CAST(r.wait_time / 1000.0 AS decimal(18, 1))                        AS wait_seconds,\n    r.wait_resource,\n    s.open_transaction_count,\n    LEFT(REPLACE(REPLACE(SUBSTRING(t.text, (COALESCE(r.statement_start_offset, 0) / 2) + 1,\n        CASE WHEN COALESCE(r.statement_end_offset, -1) = -1 THEN 4000\n             ELSE (r.statement_end_offset - r.statement_start_offset) / 2 + 1 END),\n        CHAR(13), N' '), CHAR(10), N' '), 300)                          AS sql_text\nFROM involved AS i\nINNER JOIN sys.dm_exec_sessions AS s ON s.session_id = i.session_id\nLEFT JOIN sys.dm_exec_requests AS r ON r.session_id = s.session_id\nOUTER APPLY sys.dm_exec_sql_text(COALESCE(r.sql_handle, s.most_recent_sql_handle)) AS t\nORDER BY CASE WHEN EXISTS (SELECT 1 FROM blocked AS b WHERE b.blocking_session_id = s.session_id)\n                   AND NOT EXISTS (SELECT 1 FROM blocked AS b WHERE b.session_id = s.session_id)\n              THEN 0 ELSE 1 END,\n         r.wait_time DESC;\n",
+          "rawSql": "-- Sessions involved in blocking right now: blocked requests and their blockers.\n-- Needs VIEW SERVER STATE.\n;WITH blocked AS (\n    SELECT r.session_id, r.blocking_session_id\n    FROM sys.dm_exec_requests AS r\n    WHERE r.blocking_session_id > 0\n),\ninvolved AS (\n    SELECT session_id FROM blocked\n    UNION\n    SELECT blocking_session_id FROM blocked\n)\nSELECT\n    s.session_id,\n    r.blocking_session_id,\n    CASE WHEN EXISTS (SELECT 1 FROM blocked AS b WHERE b.blocking_session_id = s.session_id)\n              AND NOT EXISTS (SELECT 1 FROM blocked AS b WHERE b.session_id = s.session_id)\n         THEN N'HEAD BLOCKER' ELSE N'blocked' END                       AS role,\n    (SELECT COUNT(*) FROM blocked AS b WHERE b.blocking_session_id = s.session_id) AS sessions_blocked,\n    s.login_name,\n    s.host_name,\n    s.program_name,\n    DB_NAME(COALESCE(r.database_id, s.database_id))                     AS [database],\n    COALESCE(r.status, s.status)                                       AS status,\n    r.wait_type,\n    CAST(r.wait_time / 1000.0 AS decimal(18, 1))                        AS wait_seconds,\n    r.wait_resource,\n    s.open_transaction_count,\n    LEFT(REPLACE(REPLACE(SUBSTRING(t.text, (COALESCE(r.statement_start_offset, 0) / 2) + 1,\n        CASE WHEN COALESCE(r.statement_end_offset, -1) = -1 THEN 4000\n             ELSE (r.statement_end_offset - r.statement_start_offset) / 2 + 1 END),\n        CHAR(13), N' '), CHAR(10), N' '), 300)                          AS sql_text\nFROM involved AS i\nINNER JOIN sys.dm_exec_sessions AS s ON s.session_id = i.session_id\nLEFT JOIN sys.dm_exec_requests AS r ON r.session_id = s.session_id\nOUTER APPLY (SELECT TOP (1) c.most_recent_sql_handle FROM sys.dm_exec_connections AS c\n             WHERE c.session_id = s.session_id ORDER BY c.connect_time) AS conn\nOUTER APPLY sys.dm_exec_sql_text(COALESCE(r.sql_handle, conn.most_recent_sql_handle)) AS t\nORDER BY CASE WHEN EXISTS (SELECT 1 FROM blocked AS b WHERE b.blocking_session_id = s.session_id)\n                   AND NOT EXISTS (SELECT 1 FROM blocked AS b WHERE b.session_id = s.session_id)\n              THEN 0 ELSE 1 END,\n         r.wait_time DESC;\n",
           "refId": "A"
         }
       ],
@@ -942,7 +1017,7 @@
     {
       "id": 10,
       "type": "table",
-      "title": "Failed Logins (18456 / 18452 \u2014 dba_observability_audit XE)",
+      "title": "Failed Logins (18456 / 18452 — dba_observability_audit XE)",
       "description": "Captures SQL Auth and domain failed logins with client host, app, state, and message from the 4 MB dba_observability_audit ring-buffer XE session (least-privilege via VIEW SERVER STATE).",
       "datasource": {
         "type": "mssql",

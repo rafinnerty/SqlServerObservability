@@ -1,0 +1,100 @@
+# Security drift and instance uptime metrics.
+#
+# Required permissions: VIEW ANY DEFINITION (server role membership and
+# sys.sql_logins metadata) and VIEW SERVER STATE (sys.dm_os_sys_info).
+# No sysadmin and no securityadmin.
+collector_name: sqlserver_security
+
+# Membership and login settings change rarely; query at most once a minute.
+min_interval: 60s
+
+metrics:
+  # ---- Privileged role membership --------------------------------------------
+  # Counts trend over time in Prometheus, so any change is visible and alertable
+  # (Grafana rule "Sysadmin / securityadmin membership drift").
+  - metric_name: mssql_sysadmin_members
+    type: gauge
+    help: 'Number of logins that are members of the sysadmin fixed server role.'
+    values: [members]
+    query: |
+      SELECT COUNT(*) AS members
+      FROM sys.server_role_members AS rm
+      INNER JOIN sys.server_principals AS r ON r.principal_id = rm.role_principal_id
+      WHERE r.name = N'sysadmin'
+
+  - metric_name: mssql_securityadmin_members
+    type: gauge
+    help: 'Number of logins that are members of the securityadmin fixed server role.'
+    values: [members]
+    query: |
+      SELECT COUNT(*) AS members
+      FROM sys.server_role_members AS rm
+      INNER JOIN sys.server_principals AS r ON r.principal_id = rm.role_principal_id
+      WHERE r.name = N'securityadmin'
+
+  # One series per privileged member (value 1), so a swap that keeps the count
+  # the same still shows up as a new series in Prometheus.
+  - metric_name: mssql_privileged_role_member
+    type: gauge
+    help: '1 for every login that is a member of sysadmin or securityadmin (role, member, disabled labels).'
+    key_labels: [role, member, member_type, disabled]
+    values: [is_member]
+    query: |
+      SELECT
+          r.name                    AS role,
+          m.name                    AS member,
+          m.type_desc               AS member_type,
+          CASE WHEN m.is_disabled = 1 THEN 'yes' ELSE 'no' END AS disabled,
+          CAST(1 AS int)            AS is_member
+      FROM sys.server_role_members AS rm
+      INNER JOIN sys.server_principals AS r ON r.principal_id = rm.role_principal_id
+      INNER JOIN sys.server_principals AS m ON m.principal_id = rm.member_principal_id
+      WHERE r.name IN (N'sysadmin', N'securityadmin')
+
+  # ---- SQL login password policy ----------------------------------------------
+  # Internal certificate-mapped logins (##MS_...##) are excluded.
+  - metric_name: mssql_logins_policy_off
+    type: gauge
+    help: 'Enabled SQL logins with CHECK_POLICY = OFF.'
+    values: [logins]
+    query_ref: login_policy
+
+  - metric_name: mssql_logins_expiration_off
+    type: gauge
+    help: 'Enabled SQL logins with CHECK_EXPIRATION = OFF.'
+    values: [expiration_off]
+    query_ref: login_policy
+
+  # ---- Uptime ---------------------------------------------------------------------
+  # sys.dm_db_index_usage_stats and most DMVs reset on restart; the Index &
+  # Statistics Health dashboard shows this so nobody drops a month-end index.
+  - metric_name: mssql_uptime_seconds
+    type: gauge
+    help: 'Seconds since the SQL Server service started (sys.dm_os_sys_info.sqlserver_start_time).'
+    values: [uptime_seconds]
+    query_ref: uptime
+
+  - metric_name: mssql_start_time_seconds
+    type: gauge
+    help: 'SQL Server service start time as a Unix timestamp (UTC).'
+    values: [start_time_seconds]
+    query_ref: uptime
+
+queries:
+  - query_name: login_policy
+    query: |
+      SELECT
+          SUM(CASE WHEN l.is_policy_checked = 0 THEN 1 ELSE 0 END)     AS logins,
+          SUM(CASE WHEN l.is_expiration_checked = 0 THEN 1 ELSE 0 END) AS expiration_off
+      FROM (SELECT CAST(0 AS bit) AS d) AS one
+      LEFT JOIN sys.sql_logins AS l
+             ON l.is_disabled = 0
+            AND l.name NOT LIKE N'##%##'
+
+  - query_name: uptime
+    query: |
+      SELECT
+          CAST(DATEDIFF_BIG(second, i.sqlserver_start_time, SYSDATETIME()) AS float) AS uptime_seconds,
+          CAST(DATEDIFF_BIG(second, '19700101',
+               DATEADD(minute, DATEDIFF(minute, SYSDATETIME(), SYSUTCDATETIME()), i.sqlserver_start_time)) AS float) AS start_time_seconds
+      FROM sys.dm_os_sys_info AS i

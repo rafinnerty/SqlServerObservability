@@ -1,0 +1,155 @@
+# Always On availability group deep-dive metrics (AG_Lab on sql1 / sql2).
+#
+# Required permissions: VIEW SERVER STATE (+ VIEW ANY DEFINITION for the catalog
+# views). Every query returns zero rows - not an error - on an instance that has
+# no availability group, so standalone servers are handled gracefully.
+#
+# Perspective: a primary replica reports rows for every replica in the group; a
+# secondary only reports its own (local) rows. Dashboards therefore aggregate
+# with max() by (ag_name, replica, db) so the same pair seen from both nodes is
+# not double counted.
+collector_name: sqlserver_ag
+
+metrics:
+  # ---- Replica level --------------------------------------------------------
+  # role: 1 = PRIMARY, 2 = SECONDARY, 0 = RESOLVING / unknown.
+  - metric_name: mssql_ag_replica_role
+    type: gauge
+    help: 'Always On replica role: 1 = PRIMARY, 2 = SECONDARY, 0 = RESOLVING/unknown.'
+    key_labels: [ag_name, replica, availability_mode, failover_mode]
+    values: [role]
+    query_ref: ag_replicas
+
+  # connected_state: 1 = CONNECTED, 0 = DISCONNECTED.
+  - metric_name: mssql_ag_replica_connected
+    type: gauge
+    help: 'Always On replica connected state: 1 = CONNECTED, 0 = DISCONNECTED.'
+    key_labels: [ag_name, replica, availability_mode, failover_mode]
+    values: [connected]
+    query_ref: ag_replicas
+
+  # synchronization_health: 2 = HEALTHY, 1 = PARTIALLY_HEALTHY, 0 = NOT_HEALTHY.
+  - metric_name: mssql_ag_replica_sync_health
+    type: gauge
+    help: 'Always On replica synchronization health: 2 = HEALTHY, 1 = PARTIALLY_HEALTHY, 0 = NOT_HEALTHY.'
+    key_labels: [ag_name, replica, availability_mode, failover_mode]
+    values: [sync_health]
+    query_ref: ag_replicas
+
+  # ---- Database replica level -----------------------------------------------
+  # synchronization_state: 0 NOT SYNCHRONIZING, 1 SYNCHRONIZING, 2 SYNCHRONIZED,
+  # 3 REVERTING, 4 INITIALIZING. Async secondaries normally sit at 1.
+  - metric_name: mssql_ag_db_sync_state
+    type: gauge
+    help: 'Always On database synchronization state: 0 NOT_SYNCHRONIZING, 1 SYNCHRONIZING, 2 SYNCHRONIZED, 3 REVERTING, 4 INITIALIZING.'
+    key_labels: [ag_name, replica, db]
+    values: [sync_state]
+    query_ref: ag_db_replicas
+
+  - metric_name: mssql_ag_db_suspended
+    type: gauge
+    help: '1 if data movement is suspended for this availability database replica.'
+    key_labels: [ag_name, replica, db]
+    values: [is_suspended]
+    query_ref: ag_db_replicas
+
+  # is_failover_ready comes from sys.dm_hadr_database_replica_cluster_states:
+  # 1 = this database replica could take over without data loss.
+  - metric_name: mssql_ag_db_failover_ready
+    type: gauge
+    help: '1 if this availability database replica is failover ready (no data loss), else 0.'
+    key_labels: [ag_name, replica, db]
+    values: [failover_ready]
+    query_ref: ag_db_replicas
+
+  - metric_name: mssql_ag_db_log_send_rate_kb
+    type: gauge
+    help: 'Average rate (KB/s) at which log is sent to this secondary database replica.'
+    key_labels: [ag_name, replica, db]
+    values: [log_send_rate_kb]
+    query_ref: ag_db_replicas
+
+  - metric_name: mssql_ag_db_redo_rate_kb
+    type: gauge
+    help: 'Average rate (KB/s) at which log is redone on this secondary database replica.'
+    key_labels: [ag_name, replica, db]
+    values: [redo_rate_kb]
+    query_ref: ag_db_replicas
+
+  # Estimated RTO = redo_queue_size / redo_rate. 0 when the redo queue is empty;
+  # -1 when there is a redo queue but no measured redo rate yet (unknown).
+  - metric_name: mssql_ag_db_estimated_rto_seconds
+    type: gauge
+    help: 'Estimated recovery time (seconds) = redo_queue_size / redo_rate. 0 = nothing to redo, -1 = unknown (no redo rate yet).'
+    key_labels: [ag_name, replica, db]
+    values: [estimated_rto_seconds]
+    query_ref: ag_db_replicas
+
+  # Estimated RPO = how far a secondary's last hardened commit trails the
+  # primary's (Microsoft's documented last_commit_time method). Only the primary
+  # can see both sides, so these rows come from the primary only; the primary's
+  # own row is 0.
+  - metric_name: mssql_ag_db_estimated_rpo_seconds
+    type: gauge
+    help: 'Estimated data loss (seconds): primary last_commit_time minus secondary last_commit_time. Reported by the primary only.'
+    key_labels: [ag_name, replica, db]
+    values: [estimated_rpo_seconds]
+    query: |
+      SELECT
+          ag.name                AS ag_name,
+          ar.replica_server_name AS replica,
+          DB_NAME(drs.database_id) AS db,
+          CAST(CASE
+                 WHEN drs.is_primary_replica = 1 THEN 0
+                 WHEN p.last_commit_time IS NULL OR drs.last_commit_time IS NULL THEN 0
+                 WHEN p.last_commit_time <= drs.last_commit_time THEN 0
+                 ELSE DATEDIFF_BIG(millisecond, drs.last_commit_time, p.last_commit_time) / 1000.0
+               END AS float) AS estimated_rpo_seconds
+      FROM sys.dm_hadr_database_replica_states AS drs
+      INNER JOIN sys.availability_replicas AS ar ON ar.replica_id = drs.replica_id
+      INNER JOIN sys.availability_groups   AS ag ON ag.group_id   = drs.group_id
+      INNER JOIN sys.dm_hadr_database_replica_states AS p
+              ON p.group_id = drs.group_id
+             AND p.group_database_id = drs.group_database_id
+             AND p.is_primary_replica = 1
+             AND p.is_local = 1
+      WHERE DB_NAME(drs.database_id) IS NOT NULL
+
+queries:
+  - query_name: ag_replicas
+    query: |
+      SELECT
+          ag.name                                   AS ag_name,
+          ar.replica_server_name                    AS replica,
+          ar.availability_mode_desc                 AS availability_mode,
+          ar.failover_mode_desc                     AS failover_mode,
+          CAST(ISNULL(ars.role, 0) AS int)          AS role,
+          CAST(ISNULL(ars.connected_state, 0) AS int) AS connected,
+          CAST(ISNULL(ars.synchronization_health, 0) AS int) AS sync_health
+      FROM sys.availability_replicas AS ar
+      INNER JOIN sys.availability_groups AS ag ON ag.group_id = ar.group_id
+      INNER JOIN sys.dm_hadr_availability_replica_states AS ars ON ars.replica_id = ar.replica_id
+
+  - query_name: ag_db_replicas
+    query: |
+      SELECT
+          ag.name                  AS ag_name,
+          ar.replica_server_name   AS replica,
+          DB_NAME(drs.database_id) AS db,
+          CAST(ISNULL(drs.synchronization_state, 0) AS int) AS sync_state,
+          CAST(ISNULL(drs.is_suspended, 0) AS int)          AS is_suspended,
+          CAST(ISNULL(dcs.is_failover_ready, 0) AS int)     AS failover_ready,
+          CAST(ISNULL(drs.log_send_rate, 0) AS float)       AS log_send_rate_kb,
+          CAST(ISNULL(drs.redo_rate, 0) AS float)           AS redo_rate_kb,
+          CAST(CASE
+                 WHEN ISNULL(drs.redo_queue_size, 0) = 0 THEN 0
+                 WHEN ISNULL(drs.redo_rate, 0) = 0 THEN -1
+                 ELSE drs.redo_queue_size * 1.0 / drs.redo_rate
+               END AS float)                                AS estimated_rto_seconds
+      FROM sys.dm_hadr_database_replica_states AS drs
+      INNER JOIN sys.availability_replicas AS ar ON ar.replica_id = drs.replica_id
+      INNER JOIN sys.availability_groups   AS ag ON ag.group_id   = drs.group_id
+      LEFT JOIN sys.dm_hadr_database_replica_cluster_states AS dcs
+             ON dcs.replica_id = drs.replica_id
+            AND dcs.group_database_id = drs.group_database_id
+      WHERE DB_NAME(drs.database_id) IS NOT NULL

@@ -1,11 +1,14 @@
 # SQL Server observability stack: sql_exporter -> Prometheus -> Grafana,
 # plus plan-bridge, which opens Query Store plans in plan_visualizer_v4.html.
 # Start from this folder:  docker compose up -d --build
+#
+# Image versions are pinned to the exact versions tested on the lab (Dec 2026);
+# bump them deliberately and let CI (sql_exporter --config.check, promtool) check the configs.
 name: sql-observability
 
 services:
   sql_exporter:
-    image: burningalchemist/sql_exporter:latest
+    image: burningalchemist/sql_exporter:0.25.1
     container_name: sql_exporter
     restart: unless-stopped
     # sql_exporter does not expand ${VAR} inside its YAML, so a tiny BusyBox
@@ -22,7 +25,7 @@ services:
       - monitoring
 
   prometheus:
-    image: prom/prometheus:latest
+    image: prom/prometheus:v3.17.0
     container_name: prometheus
     restart: unless-stopped
     command:
@@ -40,7 +43,7 @@ services:
       - monitoring
 
   grafana:
-    image: grafana/grafana-oss:latest
+    image: grafana/grafana-oss:13.0.2
     container_name: grafana
     restart: unless-stopped
     env_file:

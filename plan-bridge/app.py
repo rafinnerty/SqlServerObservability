@@ -8,6 +8,13 @@ Endpoints
                                                    plan pre-loaded
   GET /deadlock?target=sql1[&ts=<iso>|latest]    -> Deadlock Analyzer page for a system_health deadlock
   GET /deadlock/download?target=sql1[&ts=...]    -> the same deadlock graph as a .xdl download
+  GET /live-plan?target=sql1&session_id=<int>[&plan_handle=0x...]
+                                                -> plan_visualizer_v4.html with the plan of a running
+                                                   request (live in-flight plan from
+                                                   sys.dm_exec_query_statistics_xml, else the cached plan)
+  GET /live-plan?target=sql1&plan_handle=0x...   -> the cached plan for a plan_handle
+  POST /alerts/webhook                          -> Grafana alerting webhook receiver (default contact point)
+  GET /alerts                                   -> the most recent alert notifications received
 
 The visualizer file itself is never modified on disk: a small bootstrap <script> is
 appended just before </body> of the response. It calls the visualizer's own
@@ -184,7 +191,7 @@ def json_for_script(value) -> str:
 
 
 BOOTSTRAP = """
-<!-- plan-bridge bootstrap: loads a Query Store plan into plan_visualizer_v4.html -->
+<!-- plan-bridge bootstrap: loads a Query Store or live plan into plan_visualizer_v4.html -->
 <style>
   #planBridgeBar{position:fixed;left:12px;bottom:12px;z-index:9999;max-width:min(720px,calc(100vw - 24px));
     background:#161b22;color:#e6edf3;border:1px solid #2a323c;border-radius:8px;padding:8px 12px;
@@ -195,7 +202,7 @@ BOOTSTRAP = """
 </style>
 <div id="planBridgeBar">
   <button type="button" title="Hide" onclick="document.getElementById('planBridgeBar').remove()">x</button>
-  <div><b>Query Store</b> &middot; __SUMMARY__</div>
+  <div><b>__SOURCE__</b> &middot; __SUMMARY__</div>
   <div class="pbq" title="__QUERY_TITLE__">__QUERY__</div>
 </div>
 <script type="application/json" id="planBridgeData">__DATA__</script>
@@ -207,12 +214,12 @@ BOOTSTRAP = """
       // loadFile() is the visualizer's own entry point for plan text
       // (raw ShowPlanXML or a sqlplan-insights JSON bundle).
       loadFile(data.planXml);
-      document.title = 'Plan ' + data.planId + ' - ' + data.database + ' @ ' + data.target + ' - Plan Visualizer';
+      document.title = data.title || ('Plan ' + data.planId + ' - ' + data.database + ' @ ' + data.target + ' - Plan Visualizer');
     } catch (err) {
       var overlay = document.getElementById('overlay');
       if (overlay) overlay.classList.remove('hidden');
       var box = document.getElementById('err');
-      if (box) box.textContent = 'plan-bridge: could not load the Query Store plan: ' + err.message;
+      if (box) box.textContent = 'plan-bridge: could not load the plan: ' + err.message;
     }
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', show);
@@ -223,21 +230,32 @@ BOOTSTRAP = """
 
 
 def render_plan_page(plan: dict) -> str:
-    page = load_visualizer()
     summary = (f"{html.escape(plan['target'])} &middot; {html.escape(plan['database'])} &middot; "
                f"query_id {plan['query_id']} &middot; plan_id {plan['plan_id']}"
                + (" &middot; forced plan" if plan["is_forced_plan"] else ""))
-    query = " ".join(plan["query_text"].split())
-    snippet = query if len(query) <= 220 else query[:219] + "\u2026"
-    data = json_for_script({
-        "planXml": plan["plan_xml"],
+    return inject_plan(plan["plan_xml"], "Query Store", summary, plan["query_text"], {
         "target": plan["target"],
         "database": plan["database"],
         "planId": plan["plan_id"],
         "queryId": plan["query_id"],
+        "title": f"Plan {plan['plan_id']} - {plan['database']} @ {plan['target']} - Plan Visualizer",
     })
+
+
+def inject_plan(plan_xml: str, source: str, summary_html: str, query_text: str, extra: dict) -> str:
+    """Return plan_visualizer_v4.html with a bootstrap that loads plan_xml.
+
+    summary_html must already be HTML-escaped; everything else is escaped here.
+    """
+    page = load_visualizer()
+    query = " ".join((query_text or "").split())
+    snippet = query if len(query) <= 220 else query[:219] + "\u2026"
+    payload = dict(extra)
+    payload["planXml"] = plan_xml
+    data = json_for_script(payload)
     boot = (BOOTSTRAP
-            .replace("__SUMMARY__", summary)
+            .replace("__SOURCE__", html.escape(source))
+            .replace("__SUMMARY__", summary_html)
             .replace("__QUERY_TITLE__", html.escape(query[:2000], quote=True))
             .replace("__QUERY__", html.escape(snippet))
             .replace("__DATA__", data))
@@ -871,6 +889,215 @@ def render_deadlock_page(target: str, event: dict, events: list[dict]) -> str:
     return _page("Deadlock " + _fmt_ts(ts) + " - " + target, "".join(body))
 
 
+# ---------------------------------------------------------------------------
+# Live plans
+#   GET /live-plan?target=sql1&session_id=<int>[&plan_handle=0x...]
+#   GET /live-plan?target=sql1&plan_handle=0x...
+#
+# For a running request the in-flight "live" plan (actual plan with the
+# runtime counters so far) comes from sys.dm_exec_query_statistics_xml, which
+# relies on lightweight query profiling (on by default since SQL Server 2019).
+# If that is not available the cached plan comes from sys.dm_exec_query_plan,
+# falling back to sys.dm_exec_text_query_plan for plans too deeply nested for
+# the xml type. All of these need only VIEW SERVER STATE.
+# ---------------------------------------------------------------------------
+
+PLAN_HANDLE_RE = re.compile(r"^0x[0-9A-Fa-f]{2,128}$")
+SESSION_ID_RE = re.compile(r"^[0-9]{1,6}$")
+
+LIVE_REQUEST_SQL = (
+    "SELECT r.session_id, "
+    "       CONVERT(varchar(130), r.plan_handle, 1) AS plan_handle, "
+    "       DB_NAME(r.database_id) AS database_name, s.login_name, r.status, r.command, "
+    "       CASE WHEN st.text IS NULL THEN NULL "
+    "            ELSE SUBSTRING(st.text, r.statement_start_offset / 2 + 1, "
+    "                 (CASE WHEN r.statement_end_offset = -1 THEN DATALENGTH(st.text) "
+    "                       ELSE r.statement_end_offset END - r.statement_start_offset) / 2 + 1) END AS stmt "
+    "FROM sys.dm_exec_requests AS r "
+    "JOIN sys.dm_exec_sessions AS s ON s.session_id = r.session_id "
+    "OUTER APPLY sys.dm_exec_sql_text(r.sql_handle) AS st "
+    "WHERE r.session_id = %s"
+)
+LIVE_STATS_SQL = (
+    "SELECT CAST(qsx.query_plan AS nvarchar(max)) "
+    "FROM sys.dm_exec_query_statistics_xml(%s) AS qsx"
+)
+CACHED_PLAN_SQL = (
+    "SELECT CAST(qp.query_plan AS nvarchar(max)), DB_NAME(qp.dbid) "
+    "FROM sys.dm_exec_query_plan(CONVERT(varbinary(64), %s, 1)) AS qp"
+)
+CACHED_TEXT_PLAN_SQL = (
+    "SELECT CAST(tqp.query_plan AS nvarchar(max)), DB_NAME(tqp.dbid) "
+    "FROM sys.dm_exec_text_query_plan(CONVERT(varbinary(64), %s, 1), 0, -1) AS tqp"
+)
+
+
+def parse_live_plan_request(query: str) -> tuple[str, int | None, str | None]:
+    params = parse_qs(query, keep_blank_values=True)
+    target = (params.get("target") or [""])[0].strip().lower()
+    session_id = (params.get("session_id") or [""])[0].strip()
+    plan_handle = (params.get("plan_handle") or [""])[0].strip()
+    if target not in TARGETS:
+        raise BridgeError(400, "Unknown target",
+                          "Parameter 'target' must be one of: " + ", ".join(sorted(TARGETS)) + ".")
+    sid = None
+    if session_id:
+        if not SESSION_ID_RE.match(session_id) or int(session_id) <= 0:
+            raise BridgeError(400, "Invalid session_id", "Parameter 'session_id' must be a positive whole number.")
+        sid = int(session_id)
+    handle = None
+    if plan_handle:
+        if not PLAN_HANDLE_RE.match(plan_handle):
+            raise BridgeError(400, "Invalid plan_handle",
+                              "Parameter 'plan_handle' must be a hexadecimal plan handle such as 0x0600...")
+        handle = "0x" + plan_handle[2:].upper()
+    if sid is None and handle is None:
+        raise BridgeError(400, "Missing parameter", "Pass session_id=<spid> and/or plan_handle=0x... .")
+    return target, sid, handle
+
+
+def fetch_live_plan(target: str, session_id: int | None, plan_handle: str | None) -> dict:
+    host = TARGETS[target]
+    try:
+        conn = connect(host)
+    except pymssql.Error as exc:
+        LOG.warning("connect to %s failed: %s", target, exc)
+        raise BridgeError(502, "Cannot connect to SQL Server",
+                          f"plan-bridge could not connect to {target} ({host}:{SQL_PORT}) as {SQL_USER}. "
+                          "Check that the instance is reachable from Docker and that the password in .env matches.")
+    info = {"target": target, "session_id": session_id, "plan_handle": plan_handle,
+            "database": "", "login": "", "status": "", "command": "", "query_text": "", "mode": ""}
+    try:
+        cur = conn.cursor()
+        notes = []
+        if session_id is not None:
+            cur.execute(LIVE_REQUEST_SQL, (session_id,))
+            row = cur.fetchone()
+            if row is None:
+                notes.append(f"session {session_id} is no longer running a request")
+            else:
+                info.update(plan_handle=(row[1] or plan_handle), database=row[2] or "", login=row[3] or "",
+                            status=row[4] or "", command=row[5] or "", query_text=row[6] or "")
+                try:
+                    cur.execute(LIVE_STATS_SQL, (session_id,))
+                    live = cur.fetchone()
+                except pymssql.Error as exc:
+                    live = None
+                    notes.append("live statistics unavailable: " + error_text(exc))
+                if live and live[0]:
+                    info["mode"] = "live in-flight plan (actual so far)"
+                    info["plan_xml"] = normalise_plan_xml(live[0])
+                    return info
+        handle = info["plan_handle"]
+        if handle:
+            for sql in (CACHED_PLAN_SQL, CACHED_TEXT_PLAN_SQL):
+                cur.execute(sql, (handle,))
+                row = cur.fetchone()
+                if row and row[0]:
+                    info["mode"] = "cached plan (estimated)"
+                    info["plan_xml"] = normalise_plan_xml(row[0])
+                    info["database"] = info["database"] or (row[1] or "")
+                    return info
+            notes.append(f"plan_handle {handle} is no longer in the plan cache")
+        raise BridgeError(404, "Live plan not found",
+                          f"No plan is available on {target}: " + "; ".join(notes or ["nothing to look up"])
+                          + ". The query may have finished; refresh the Live Activity dashboard and try again.")
+    except pymssql.Error as exc:
+        LOG.warning("live plan read failed on %s: %s", target, exc)
+        raise BridgeError(502, "Could not read the live plan",
+                          f"Reading the plan on {target} failed. The monitoring login needs VIEW SERVER STATE. "
+                          f"SQL Server said: {error_text(exc)}")
+    finally:
+        conn.close()
+
+
+def render_live_plan_page(info: dict) -> str:
+    bits = [html.escape(info["target"])]
+    if info.get("session_id"):
+        bits.append(f"session {int(info['session_id'])}")
+    if info.get("database"):
+        bits.append(html.escape(info["database"]))
+    if info.get("login"):
+        bits.append(html.escape(info["login"]))
+    bits.append(html.escape(info["mode"]))
+    title = ("Live plan - session " + str(info["session_id"]) if info.get("session_id") else "Cached plan") \
+        + " @ " + info["target"] + " - Plan Visualizer"
+    return inject_plan(info["plan_xml"], "Live plan", " &middot; ".join(bits), info.get("query_text", ""), {
+        "target": info["target"],
+        "database": info.get("database", ""),
+        "sessionId": info.get("session_id"),
+        "planHandle": info.get("plan_handle"),
+        "title": title,
+    })
+
+
+# ---------------------------------------------------------------------------
+# Grafana alerting webhook (the provisioned default contact point)
+#   POST /alerts/webhook   <- Grafana webhook JSON
+#   GET  /alerts           -> the last notifications received (kept in memory)
+# ---------------------------------------------------------------------------
+
+import threading
+from collections import deque
+
+MAX_WEBHOOK_BYTES = 1_000_000
+ALERT_LOG: deque = deque(maxlen=200)
+ALERT_LOCK = threading.Lock()
+
+
+def record_alert_notification(payload: dict) -> int:
+    received = datetime.now(timezone.utc)
+    alerts = payload.get("alerts") if isinstance(payload, dict) else None
+    if not isinstance(alerts, list):
+        raise BridgeError(400, "Invalid webhook payload", "Expected a Grafana webhook JSON body with an 'alerts' list.")
+    count = 0
+    with ALERT_LOCK:
+        for a in alerts[:100]:
+            if not isinstance(a, dict):
+                continue
+            labels = a.get("labels") if isinstance(a.get("labels"), dict) else {}
+            ann = a.get("annotations") if isinstance(a.get("annotations"), dict) else {}
+            ALERT_LOG.appendleft({
+                "received": received,
+                "status": str(a.get("status", "")),
+                "alertname": str(labels.get("alertname", "")),
+                "severity": str(labels.get("severity", "")),
+                "target": str(labels.get("target", "")),
+                "labels": {str(k): str(v) for k, v in labels.items()},
+                "summary": str(ann.get("summary", "")),
+                "startsAt": str(a.get("startsAt", "")),
+            })
+            count += 1
+    LOG.info("alert webhook: %d alert(s), status %s", count, payload.get("status"))
+    return count
+
+
+def render_alerts_page() -> str:
+    e = html.escape
+    with ALERT_LOCK:
+        items = list(ALERT_LOG)
+    rows = []
+    for it in items:
+        colour = "#f85149" if it["status"] == "firing" else "#3fb950"
+        extra = ", ".join(f"{k}={v}" for k, v in sorted(it["labels"].items())
+                          if k not in ("alertname", "severity", "target", "grafana_folder", "__alert_rule_uid__"))
+        rows.append("<tr><td>" + e(_fmt_ts(it["received"])) + "</td><td style=\"color:" + colour + "\">"
+                    + e(it["status"]) + "</td><td>" + e(it["alertname"]) + "</td><td>" + e(it["severity"])
+                    + "</td><td>" + e(it["target"]) + "</td><td>" + e(it["summary"]) + "</td><td class=\"muted\">"
+                    + e(extra) + "</td></tr>")
+    if not rows:
+        rows.append("<tr><td colspan=\"7\" class=\"muted\">No alert notifications received since plan-bridge started.</td></tr>")
+    body = ("<h1>Grafana alert notifications</h1>"
+            "<p class=\"muted\">Received on the provisioned default contact point (webhook to "
+            "<code>http://plan-bridge:8080/alerts/webhook</code>). Kept in memory, newest first, last "
+            + str(ALERT_LOG.maxlen) + ". Times are UTC.</p>"
+            "<table><thead><tr><th>Received</th><th>Status</th><th>Alert</th><th>Severity</th><th>Target</th>"
+            "<th>Summary</th><th>Labels</th></tr></thead><tbody>" + "".join(rows) + "</tbody></table>"
+            "<p><a href=\"http://localhost:3000/alerting/list\">Grafana alert rules</a> &middot; "
+            "<a href=\"/\">Plan Visualizer</a></p>")
+    return _page("Alert notifications", body)
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "plan-bridge/1.0"
 
@@ -883,6 +1110,8 @@ class Handler(BaseHTTPRequestHandler):
                     "status": "ok",
                     "targets": sorted(TARGETS),
                     "password_configured": bool(SQL_PASSWORD),
+                    "endpoints": ["/", "/plan", "/live-plan", "/deadlock", "/deadlock/download", "/alerts",
+                                  "POST /alerts/webhook"],
                 }))
             elif path == "/":
                 self.send_body(200, "text/html; charset=utf-8", load_visualizer())
@@ -890,6 +1119,12 @@ class Handler(BaseHTTPRequestHandler):
                 target, db, plan_id = parse_plan_request(url.query)
                 plan = fetch_plan(target, db, plan_id)
                 self.send_body(200, "text/html; charset=utf-8", render_plan_page(plan))
+            elif path == "/live-plan":
+                target, sid, handle = parse_live_plan_request(url.query)
+                info = fetch_live_plan(target, sid, handle)
+                self.send_body(200, "text/html; charset=utf-8", render_live_plan_page(info))
+            elif path == "/alerts":
+                self.send_body(200, "text/html; charset=utf-8", render_alerts_page())
             elif path in ("/deadlock", "/deadlock/download"):
                 target, wanted, ts_text = parse_deadlock_request(url.query)
                 events, notes = fetch_deadlocks(target)
@@ -912,6 +1147,26 @@ class Handler(BaseHTTPRequestHandler):
             LOG.exception("unexpected error")
             self.send_body(500, "text/html; charset=utf-8",
                            render_error("Unexpected error", "plan-bridge hit an unexpected error. See: docker compose logs plan-bridge"))
+
+    def do_POST(self):  # noqa: N802
+        url = urlsplit(self.path)
+        path = url.path.rstrip("/") or "/"
+        try:
+            if path != "/alerts/webhook":
+                raise BridgeError(404, "Not found", "Only POST /alerts/webhook is accepted.")
+            length = int(self.headers.get("Content-Length") or 0)
+            if length <= 0 or length > MAX_WEBHOOK_BYTES:
+                raise BridgeError(413 if length > 0 else 400, "Invalid body size",
+                                  f"Webhook body must be 1..{MAX_WEBHOOK_BYTES} bytes.")
+            try:
+                payload = json.loads(self.rfile.read(length).decode("utf-8"))
+            except (ValueError, UnicodeDecodeError):
+                raise BridgeError(400, "Invalid JSON", "The webhook body is not valid JSON.")
+            count = record_alert_notification(payload)
+            self.send_body(200, "application/json", json.dumps({"status": "ok", "alerts": count}))
+        except BridgeError as err:
+            self.send_body(err.status, "application/json", json.dumps({"status": "error", "error": err.title,
+                                                                         "detail": err.detail}))
 
     def send_body(self, status: int, content_type: str, body: str, download_name: str | None = None):
         data = body.encode("utf-8")

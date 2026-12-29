@@ -1,7 +1,7 @@
 # plan-bridge: serves plan_visualizer_v4.html with a Query Store plan pre-loaded.
 # pymssql publishes manylinux wheels for CPython 3.12 (it bundles FreeTDS), so no
 # compiler or ODBC driver is needed in the image.
-FROM python:3.12-slim
+FROM python:3.12.16-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \

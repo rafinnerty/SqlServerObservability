@@ -114,8 +114,11 @@ GO
 --    msdb is skipped by the loop in step 4. These objects are not covered by
 --    VIEW SERVER STATE, so the monitoring user is created in msdb and given
 --    read-only access:
---      SQLAgentReaderRole       read sysjobs, sysjobhistory, sysjobactivity,
---                               syssessions (built-in msdb role, no job changes)
+--      SQLAgentReaderRole       built-in read-only Agent role (no job changes)
+--      SELECT dbo.sysjobs, dbo.sysjobhistory, dbo.sysjobactivity, dbo.syssessions
+--                               the Agent base tables read by the collectors and the
+--                               Ops dashboard (SQLAgentReaderRole only grants the
+--                               msdb procedures/views, not SELECT on these tables)
 --      SELECT dbo.backupset     last full / differential / log backup per database
 --      SELECT dbo.suspect_pages pages SQL Server has marked suspect (823/824/825)
 --
@@ -152,6 +155,10 @@ ELSE
 
 GRANT SELECT ON dbo.backupset TO [sql_exporter_mon];
 GRANT SELECT ON dbo.suspect_pages TO [sql_exporter_mon];
+GRANT SELECT ON dbo.sysjobs TO [sql_exporter_mon];
+GRANT SELECT ON dbo.sysjobhistory TO [sql_exporter_mon];
+GRANT SELECT ON dbo.sysjobactivity TO [sql_exporter_mon];
+GRANT SELECT ON dbo.syssessions TO [sql_exporter_mon];
 GO
 
 USE [master];

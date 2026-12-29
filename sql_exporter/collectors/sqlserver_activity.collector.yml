@@ -1,0 +1,67 @@
+# Live activity, workspace memory grant and TempDB task-space metrics.
+#
+# Required permissions: VIEW SERVER STATE. The monitoring session itself is
+# excluded. These feed the trend panels on the Live Activity & Memory Grants
+# dashboard; the detail tables there query the DMVs directly.
+collector_name: sqlserver_activity
+
+metrics:
+  - metric_name: mssql_active_requests
+    type: gauge
+    help: 'User requests currently executing (sys.dm_exec_requests, excluding background tasks and this session).'
+    values: [active_requests]
+    query: |
+      SELECT COUNT(*) AS active_requests
+      FROM sys.dm_exec_requests AS r
+      INNER JOIN sys.dm_exec_sessions AS s ON s.session_id = r.session_id
+      WHERE s.is_user_process = 1
+        AND r.session_id <> @@SPID
+
+  - metric_name: mssql_memory_grants_requested_mb
+    type: gauge
+    help: 'Workspace memory requested by current query memory grants (MB).'
+    values: [requested_mb]
+    query_ref: memory_grants
+
+  - metric_name: mssql_memory_grants_granted_mb
+    type: gauge
+    help: 'Workspace memory granted to current queries (MB).'
+    values: [granted_mb]
+    query_ref: memory_grants
+
+  - metric_name: mssql_memory_grants_used_mb
+    type: gauge
+    help: 'Workspace memory currently used by granted queries (MB).'
+    values: [used_mb]
+    query_ref: memory_grants
+
+  - metric_name: mssql_memory_grants_pending
+    type: gauge
+    help: 'Queries waiting for a workspace memory grant (grant_time IS NULL, RESOURCE_SEMAPHORE).'
+    values: [pending]
+    query_ref: memory_grants
+
+  - metric_name: mssql_tempdb_task_mb
+    type: gauge
+    help: 'TempDB pages currently allocated by running tasks (MB), by kind (user = #temp/table variables, internal = sorts, hashes, spools).'
+    key_labels: [kind]
+    values: [mb]
+    query: |
+      SELECT k.kind, CAST(SUM(k.pages) * 8 / 1024.0 AS float) AS mb
+      FROM sys.dm_db_task_space_usage AS t
+      CROSS APPLY (VALUES
+          ('user',     t.user_objects_alloc_page_count     - t.user_objects_dealloc_page_count),
+          ('internal', t.internal_objects_alloc_page_count - t.internal_objects_dealloc_page_count)
+      ) AS k(kind, pages)
+      GROUP BY k.kind
+
+queries:
+  - query_name: memory_grants
+    query: |
+      SELECT
+          CAST(ISNULL(SUM(g.requested_memory_kb), 0) / 1024.0 AS float) AS requested_mb,
+          CAST(ISNULL(SUM(g.granted_memory_kb),   0) / 1024.0 AS float) AS granted_mb,
+          CAST(ISNULL(SUM(g.used_memory_kb),      0) / 1024.0 AS float) AS used_mb,
+          CAST(ISNULL(SUM(CASE WHEN g.grant_time IS NULL THEN 1 ELSE 0 END), 0) AS int) AS pending
+      FROM sys.dm_exec_query_memory_grants AS g
+      WHERE g.session_id <> @@SPID
