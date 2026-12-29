@@ -102,7 +102,7 @@ metrics:
   # ---- Live blocking --------------------------------------------------------
   - metric_name: mssql_blocked_sessions
     type: gauge
-    help: 'Requests that are currently blocked by another session.'
+    help: 'Sessions currently blocked by another session, including parallel queries whose worker threads are blocked on a lock.'
     values: [blocked]
     query_ref: blocking
 
@@ -212,8 +212,59 @@ metrics:
 queries:
   - query_name: blocking
     query: |
+      -- Blocked sessions from sys.dm_os_waiting_tasks (catches parallel worker threads
+      -- blocked on locks while the coordinator row shows blocking_session_id = 0)
+      -- plus sys.dm_exec_requests, one row per (blocked session, blocker).
+      ;WITH edge_src AS (
+          -- Cross-session blocking seen by parallel worker threads (ecid > 0) only shows
+          -- up in sys.dm_os_waiting_tasks: the coordinator row in sys.dm_exec_requests
+          -- (ecid = 0) keeps blocking_session_id = 0. Intra-query parallel waits
+          -- (CXPACKET etc.) have blocking_session_id = session_id and are excluded.
+          SELECT
+              wt.session_id,
+              wt.blocking_session_id,
+              MAX(wt.wait_duration_ms) AS wait_ms,
+              MAX(wt.wait_type) AS wait_type,
+              MAX(CAST(wt.resource_description AS nvarchar(512))) AS wait_resource
+          FROM sys.dm_os_waiting_tasks AS wt
+          WHERE wt.session_id > 0
+            AND wt.blocking_session_id > 0
+            AND wt.blocking_session_id <> wt.session_id
+          GROUP BY wt.session_id, wt.blocking_session_id
+          UNION ALL
+          SELECT
+              r.session_id,
+              r.blocking_session_id,
+              CAST(r.wait_time AS bigint),
+              r.wait_type,
+              CAST(r.wait_resource AS nvarchar(512))
+          FROM sys.dm_exec_requests AS r
+          WHERE r.blocking_session_id > 0
+            AND r.blocking_session_id <> r.session_id
+      ),
+      edges AS (
+          -- One row per (blocked session, blocker): 8 parallel workers blocked by the
+          -- same session count as 1 blocked session.
+          SELECT
+              es.session_id,
+              es.blocking_session_id,
+              MAX(es.wait_ms) AS wait_ms,
+              MAX(es.wait_type) AS wait_type,
+              MAX(es.wait_resource) AS wait_resource
+          FROM edge_src AS es
+          GROUP BY es.session_id, es.blocking_session_id
+      ),
+      blocked_one AS (
+          -- The blocker a blocked session has waited on longest (usually its only blocker).
+          SELECT session_id, blocking_session_id, wait_ms, wait_type, wait_resource
+          FROM (
+              SELECT e.*, ROW_NUMBER() OVER (PARTITION BY e.session_id
+                                             ORDER BY e.wait_ms DESC, e.blocking_session_id) AS rn
+              FROM edges AS e
+          ) AS x
+          WHERE rn = 1
+      )
       SELECT
-          COUNT(*) AS blocked,
-          CAST(COALESCE(MAX(r.wait_time), 0) / 1000.0 AS float) AS max_block_seconds
-      FROM sys.dm_exec_requests AS r
-      WHERE r.blocking_session_id > 0
+          COUNT(DISTINCT session_id) AS blocked,
+          CAST(COALESCE(MAX(wait_ms), 0) / 1000.0 AS float) AS max_block_seconds
+      FROM edges

@@ -14,12 +14,25 @@
   "graphTooltip": 1,
   "schemaVersion": 39,
   "version": 1,
-  "refresh": "30s",
+  "refresh": "10s",
   "time": {
     "from": "now-1h",
     "to": "now"
   },
-  "timepicker": {},
+  "timepicker": {
+    "refresh_intervals": [
+      "5s",
+      "10s",
+      "30s",
+      "1m",
+      "5m",
+      "15m",
+      "30m",
+      "1h",
+      "2h",
+      "1d"
+    ]
+  },
   "fiscalYearStartMonth": 0,
   "liveNow": false,
   "weekStart": "",
@@ -233,7 +246,7 @@
       "gridPos": {
         "x": 0,
         "y": 1,
-        "w": 5,
+        "w": 4,
         "h": 4
       },
       "targets": [
@@ -315,9 +328,9 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 5,
+        "x": 4,
         "y": 1,
-        "w": 5,
+        "w": 4,
         "h": 4
       },
       "targets": [
@@ -390,6 +403,87 @@
       }
     },
     {
+      "id": 17,
+      "type": "stat",
+      "title": "Live Deadlock Cycles",
+      "description": "mssql_live_deadlock_cycles: blocking cycles in progress right now, before the lock monitor kills a victim. Bright red when greater than 0.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 1,
+        "w": 4,
+        "h": 4
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "n/a",
+                  "color": "text"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "auto",
+        "justifyMode": "auto",
+        "wideLayout": true,
+        "showPercentChange": false
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "mssql_live_deadlock_cycles{target=~\"$target\"}",
+          "legendFormat": "{{target}}",
+          "instant": true,
+          "range": false,
+          "refId": "A"
+        }
+      ]
+    },
+    {
       "id": 4,
       "type": "stat",
       "title": "Pending Memory Grants",
@@ -399,9 +493,9 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 10,
+        "x": 12,
         "y": 1,
-        "w": 5,
+        "w": 4,
         "h": 4
       },
       "targets": [
@@ -479,9 +573,9 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 15,
+        "x": 16,
         "y": 1,
-        "w": 5,
+        "w": 4,
         "h": 4
       },
       "targets": [
@@ -638,7 +732,7 @@
       "id": 8,
       "type": "table",
       "title": "Active Requests — click Analyze Live Plan",
-      "description": "Every running user request: blocking (blocked_by / head_blocker / blocking_chain), waits, elapsed/CPU/reads, TempDB MB, memory grant requested vs granted vs used, the exact running statement, and a one-click live plan (in-flight actual plan via sys.dm_exec_query_statistics_xml, else the cached plan) in plan_visualizer_v4.html.",
+      "description": "Every running user request: blocking (blocked_by / head_blocker / blocking_chain), waits, elapsed/CPU/reads, TempDB MB, memory grant requested vs granted vs used, the exact running statement, and a one-click live plan (in-flight actual plan via sys.dm_exec_query_statistics_xml, else the cached plan) in plan_visualizer_v4.html. A session in a mutual blocking cycle is labelled DEADLOCK CYCLE. The chain walk stops if it meets a session already on its path, so a live cycle cannot raise a MAXRECURSION error.",
       "datasource": {
         "type": "mssql",
         "uid": "${ds}"
@@ -658,7 +752,7 @@
           "format": "table",
           "editorMode": "code",
           "rawQuery": true,
-          "rawSql": "-- Live activity (sp_WhoIsActive style). Needs VIEW SERVER STATE only.\n-- Excludes this Grafana session and background tasks.\nSET NOCOUNT ON;\n;WITH b AS (\n    SELECT r.session_id, r.blocking_session_id\n    FROM sys.dm_exec_requests AS r\n    WHERE r.blocking_session_id > 0 AND r.blocking_session_id <> r.session_id\n),\nchain AS (\n    SELECT b.session_id, b.blocking_session_id AS head_blocker,\n           CAST(CONCAT(b.blocking_session_id, N' > ', b.session_id) AS nvarchar(1000)) AS blocking_chain, 1 AS lvl\n    FROM b\n    WHERE NOT EXISTS (SELECT 1 FROM b AS b2 WHERE b2.session_id = b.blocking_session_id)\n    UNION ALL\n    SELECT b.session_id, c.head_blocker,\n           CAST(CONCAT(c.blocking_chain, N' > ', b.session_id) AS nvarchar(1000)), c.lvl + 1\n    FROM b\n    INNER JOIN chain AS c ON b.blocking_session_id = c.session_id\n    WHERE c.lvl < 32\n),\ntsu AS (\n    SELECT t.session_id, t.request_id,\n           SUM(t.user_objects_alloc_page_count - t.user_objects_dealloc_page_count\n             + t.internal_objects_alloc_page_count - t.internal_objects_dealloc_page_count) AS pages\n    FROM sys.dm_db_task_space_usage AS t\n    GROUP BY t.session_id, t.request_id\n)\nSELECT TOP (200)\n    N'Analyze Live Plan'                                              AS analyze,\n    LOWER(CONVERT(nvarchar(128), SERVERPROPERTY('MachineName')))      AS target_name,\n    r.session_id,\n    NULLIF(r.blocking_session_id, 0)                                  AS blocked_by,\n    c.head_blocker,\n    c.blocking_chain,\n    s.login_name,\n    s.host_name,\n    s.program_name,\n    DB_NAME(r.database_id)                                            AS [database],\n    r.status,\n    r.command,\n    r.wait_type,\n    r.wait_time                                                       AS wait_ms,\n    CAST(r.total_elapsed_time / 1000.0 AS decimal(18, 1))            AS elapsed_s,\n    r.cpu_time                                                        AS cpu_ms,\n    r.logical_reads,\n    r.writes,\n    r.dop,\n    CAST(ISNULL(tsu.pages, 0) * 8 / 1024.0 AS decimal(18, 1))        AS tempdb_mb,\n    CAST(g.requested_memory_kb / 1024.0 AS decimal(18, 1))           AS requested_mb,\n    CAST(g.granted_memory_kb / 1024.0 AS decimal(18, 1))             AS granted_mb,\n    CAST(g.used_memory_kb / 1024.0 AS decimal(18, 1))                AS used_mb,\n    LEFT(REPLACE(REPLACE(SUBSTRING(t.text, (COALESCE(r.statement_start_offset, 0) / 2) + 1,\n        CASE WHEN COALESCE(r.statement_end_offset, -1) = -1 THEN DATALENGTH(t.text)\n             ELSE (r.statement_end_offset - r.statement_start_offset) / 2 + 1 END),\n        CHAR(13), N' '), CHAR(10), N' '), 4000)                                                  AS statement,\n    CONVERT(varchar(130), r.plan_handle, 1)                           AS plan_handle\nFROM sys.dm_exec_requests AS r\nINNER JOIN sys.dm_exec_sessions AS s ON s.session_id = r.session_id\nLEFT JOIN chain AS c ON c.session_id = r.session_id\nLEFT JOIN tsu ON tsu.session_id = r.session_id AND tsu.request_id = r.request_id\nLEFT JOIN sys.dm_exec_query_memory_grants AS g ON g.session_id = r.session_id AND g.request_id = r.request_id\nOUTER APPLY sys.dm_exec_sql_text(r.sql_handle) AS t\nWHERE s.is_user_process = 1\n  AND r.session_id <> @@SPID\nORDER BY CASE WHEN r.blocking_session_id > 0 THEN 0 ELSE 1 END, r.total_elapsed_time DESC\nOPTION (MAXRECURSION 32);\n",
+          "rawSql": "-- Live activity (sp_WhoIsActive style). Needs VIEW SERVER STATE only.\n-- Excludes this Grafana session and background tasks.\n-- The blocking-chain walk records a comma-delimited path and stops when the next\n-- blocker is already on that path, so a live deadlock cycle cannot raise a\n-- MAXRECURSION error. Sessions in a cycle are labelled DEADLOCK CYCLE.\nSET NOCOUNT ON;\n-- Blocking edges come from sys.dm_os_waiting_tasks and sys.dm_exec_requests, so a parallel\n-- query whose worker thread waits on a lock still shows its blocker, wait type and chain.\n;WITH edge_src AS (\n    -- Cross-session blocking seen by parallel worker threads (ecid > 0) only shows\n    -- up in sys.dm_os_waiting_tasks: the coordinator row in sys.dm_exec_requests\n    -- (ecid = 0) keeps blocking_session_id = 0. Intra-query parallel waits\n    -- (CXPACKET etc.) have blocking_session_id = session_id and are excluded.\n    SELECT\n        wt.session_id,\n        wt.blocking_session_id,\n        MAX(wt.wait_duration_ms) AS wait_ms,\n        MAX(wt.wait_type) AS wait_type,\n        MAX(CAST(wt.resource_description AS nvarchar(512))) AS wait_resource\n    FROM sys.dm_os_waiting_tasks AS wt\n    WHERE wt.session_id > 0\n      AND wt.blocking_session_id > 0\n      AND wt.blocking_session_id <> wt.session_id\n    GROUP BY wt.session_id, wt.blocking_session_id\n    UNION ALL\n    SELECT\n        r.session_id,\n        r.blocking_session_id,\n        CAST(r.wait_time AS bigint),\n        r.wait_type,\n        CAST(r.wait_resource AS nvarchar(512))\n    FROM sys.dm_exec_requests AS r\n    WHERE r.blocking_session_id > 0\n      AND r.blocking_session_id <> r.session_id\n),\nedges AS (\n    -- One row per (blocked session, blocker): 8 parallel workers blocked by the\n    -- same session count as 1 blocked session.\n    SELECT\n        es.session_id,\n        es.blocking_session_id,\n        MAX(es.wait_ms) AS wait_ms,\n        MAX(es.wait_type) AS wait_type,\n        MAX(es.wait_resource) AS wait_resource\n    FROM edge_src AS es\n    GROUP BY es.session_id, es.blocking_session_id\n),\nblocked_one AS (\n    -- The blocker a blocked session has waited on longest (usually its only blocker).\n    SELECT session_id, blocking_session_id, wait_ms, wait_type, wait_resource\n    FROM (\n        SELECT e.*, ROW_NUMBER() OVER (PARTITION BY e.session_id\n                                       ORDER BY e.wait_ms DESC, e.blocking_session_id) AS rn\n        FROM edges AS e\n    ) AS x\n    WHERE rn = 1\n),\nwalk AS (\n    SELECT\n        e.session_id AS origin_session_id,\n        e.blocking_session_id AS next_blocker,\n        CAST(',' + CAST(e.session_id AS varchar(12)) + ',' AS varchar(1000)) AS path,\n        CAST(0 AS int) AS is_cycle,\n        1 AS depth\n    FROM edges AS e\n    UNION ALL\n    SELECT\n        w.origin_session_id,\n        e.blocking_session_id,\n        CAST(w.path + CAST(e.session_id AS varchar(12)) + ',' AS varchar(1000)),\n        CAST(CASE WHEN w.path LIKE '%,' + CAST(e.blocking_session_id AS varchar(12)) + ',%'\n                  THEN 1 ELSE 0 END AS int),\n        w.depth + 1\n    FROM walk AS w\n    INNER JOIN edges AS e ON e.session_id = w.next_blocker\n    WHERE w.is_cycle = 0\n      AND w.depth < 50\n),\ncycle_members AS (\n    SELECT DISTINCT w.origin_session_id AS session_id\n    FROM walk AS w\n    WHERE w.is_cycle = 1\n      AND w.next_blocker = w.origin_session_id\n),\nb AS (\n    SELECT session_id, blocking_session_id FROM blocked_one\n),\nchain AS (\n    SELECT b.session_id, b.blocking_session_id AS head_blocker,\n           CAST(CONCAT(b.blocking_session_id, N' > ', b.session_id) AS nvarchar(1000)) AS blocking_chain,\n           CAST(',' + CAST(b.blocking_session_id AS varchar(12)) + ',' + CAST(b.session_id AS varchar(12)) + ',' AS varchar(1000)) AS path,\n           1 AS lvl,\n           CAST(0 AS int) AS is_cycle\n    FROM b\n    WHERE NOT EXISTS (SELECT 1 FROM b AS b2 WHERE b2.session_id = b.blocking_session_id)\n    UNION ALL\n    SELECT b.session_id, c.head_blocker,\n           CAST(CONCAT(c.blocking_chain, N' > ', b.session_id) AS nvarchar(1000)),\n           CAST(c.path + CAST(b.session_id AS varchar(12)) + ',' AS varchar(1000)),\n           c.lvl + 1,\n           CAST(CASE WHEN c.path LIKE '%,' + CAST(b.session_id AS varchar(12)) + ',%' THEN 1 ELSE 0 END AS int)\n    FROM b\n    INNER JOIN chain AS c ON b.blocking_session_id = c.session_id\n    WHERE c.lvl < 50\n      AND c.is_cycle = 0\n      AND c.path NOT LIKE '%,' + CAST(b.session_id AS varchar(12)) + ',%'\n),\ntsu AS (\n    SELECT t.session_id, t.request_id,\n           SUM(t.user_objects_alloc_page_count - t.user_objects_dealloc_page_count\n             + t.internal_objects_alloc_page_count - t.internal_objects_dealloc_page_count) AS pages\n    FROM sys.dm_db_task_space_usage AS t\n    GROUP BY t.session_id, t.request_id\n)\nSELECT TOP (200)\n    N'Analyze Live Plan'                                              AS analyze,\n    LOWER(CONVERT(nvarchar(128), SERVERPROPERTY('MachineName')))      AS target_name,\n    r.session_id,\n    COALESCE(NULLIF(r.blocking_session_id, 0), bo.blocking_session_id) AS blocked_by,\n    c.head_blocker,\n    CASE WHEN EXISTS (SELECT 1 FROM cycle_members AS cm WHERE cm.session_id = r.session_id)\n         THEN N'DEADLOCK CYCLE'\n         ELSE c.blocking_chain END                                    AS blocking_chain,\n    CASE WHEN EXISTS (SELECT 1 FROM cycle_members AS cm WHERE cm.session_id = r.session_id)\n         THEN N'DEADLOCK CYCLE'\n         WHEN c.head_blocker IS NOT NULL AND r.session_id = c.head_blocker THEN N'HEAD BLOCKER'\n         WHEN COALESCE(NULLIF(r.blocking_session_id, 0), bo.blocking_session_id) IS NOT NULL THEN N'blocked'\n         ELSE N'' END                                                 AS role,\n    s.login_name,\n    s.host_name,\n    s.program_name,\n    DB_NAME(r.database_id)                                            AS [database],\n    r.status,\n    r.command,\n    COALESCE(bo.wait_type, r.wait_type)                               AS wait_type,\n    COALESCE(bo.wait_ms, r.wait_time)                                 AS wait_ms,\n    CAST(r.total_elapsed_time / 1000.0 AS decimal(18, 1))            AS elapsed_s,\n    r.cpu_time                                                        AS cpu_ms,\n    r.logical_reads,\n    r.writes,\n    r.dop,\n    CAST(ISNULL(tsu.pages, 0) * 8 / 1024.0 AS decimal(18, 1))        AS tempdb_mb,\n    CAST(g.requested_memory_kb / 1024.0 AS decimal(18, 1))           AS requested_mb,\n    CAST(g.granted_memory_kb / 1024.0 AS decimal(18, 1))             AS granted_mb,\n    CAST(g.used_memory_kb / 1024.0 AS decimal(18, 1))                AS used_mb,\n    LEFT(REPLACE(REPLACE(SUBSTRING(t.text, (COALESCE(r.statement_start_offset, 0) / 2) + 1,\n        CASE WHEN COALESCE(r.statement_end_offset, -1) = -1 THEN DATALENGTH(t.text)\n             ELSE (r.statement_end_offset - r.statement_start_offset) / 2 + 1 END),\n        CHAR(13), N' '), CHAR(10), N' '), 4000)                                                  AS statement,\n    CONVERT(varchar(130), r.plan_handle, 1)                           AS plan_handle\nFROM sys.dm_exec_requests AS r\nINNER JOIN sys.dm_exec_sessions AS s ON s.session_id = r.session_id\nLEFT JOIN chain AS c ON c.session_id = r.session_id\nLEFT JOIN blocked_one AS bo ON bo.session_id = r.session_id\nLEFT JOIN tsu ON tsu.session_id = r.session_id AND tsu.request_id = r.request_id\nLEFT JOIN sys.dm_exec_query_memory_grants AS g ON g.session_id = r.session_id AND g.request_id = r.request_id\nOUTER APPLY sys.dm_exec_sql_text(r.sql_handle) AS t\nWHERE s.is_user_process = 1\n  AND r.session_id <> @@SPID\nORDER BY CASE WHEN EXISTS (SELECT 1 FROM cycle_members AS cm WHERE cm.session_id = r.session_id) THEN 0\n              WHEN COALESCE(NULLIF(r.blocking_session_id, 0), bo.blocking_session_id) IS NOT NULL THEN 1 ELSE 2 END,\n         r.total_elapsed_time DESC\nOPTION (MAXRECURSION 50);\n",
           "refId": "A"
         }
       ],
@@ -822,6 +916,70 @@
                 "value": true
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "role"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "DEADLOCK CYCLE": {
+                        "color": "red",
+                        "index": 0
+                      },
+                      "HEAD BLOCKER": {
+                        "color": "red",
+                        "index": 1
+                      },
+                      "blocked": {
+                        "color": "orange",
+                        "index": 2
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "blocking_chain"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "DEADLOCK CYCLE": {
+                        "color": "red",
+                        "index": 0
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
           }
         ]
       },
@@ -841,8 +999,8 @@
     {
       "id": 9,
       "type": "table",
-      "title": "Blocking Chain — Head Blockers",
-      "description": "Sessions at the top of a blocking tree (recursive CTE over sys.dm_exec_requests): how many sessions they block, chain depth, longest wait, and their last SQL. Sleeping with open_tran > 0 = an uncommitted transaction holding locks.",
+      "title": "Blocking Chain — Head Blockers & Live Deadlock Cycles",
+      "description": "Sessions at the top of a blocking tree (recursive CTE over sys.dm_exec_requests): how many sessions they block, chain depth, longest wait, and their last SQL. Sleeping with open_tran > 0 = an uncommitted transaction holding locks. A mutual blocking cycle has no head blocker, so those sessions are listed with role DEADLOCK CYCLE. The walk stops when the next session is already on the path, so a live cycle cannot raise a MAXRECURSION error.",
       "datasource": {
         "type": "mssql",
         "uid": "${ds}"
@@ -862,7 +1020,7 @@
           "format": "table",
           "editorMode": "code",
           "rawQuery": true,
-          "rawSql": "-- Head blockers: sessions that block others but are not blocked themselves.\n-- A head blocker is often an idle (\"sleeping\") session with an open transaction.\nSET NOCOUNT ON;\n;WITH b AS (\n    SELECT r.session_id, r.blocking_session_id, r.wait_time\n    FROM sys.dm_exec_requests AS r\n    WHERE r.blocking_session_id > 0 AND r.blocking_session_id <> r.session_id\n),\ntree AS (\n    SELECT b.blocking_session_id AS head, b.session_id, 1 AS lvl, b.wait_time\n    FROM b\n    WHERE NOT EXISTS (SELECT 1 FROM b AS b2 WHERE b2.session_id = b.blocking_session_id)\n    UNION ALL\n    SELECT t.head, b.session_id, t.lvl + 1, b.wait_time\n    FROM b INNER JOIN tree AS t ON b.blocking_session_id = t.session_id\n    WHERE t.lvl < 32\n)\nSELECT\n    tr.head                                                     AS head_blocker,\n    COUNT(*)                                                    AS sessions_blocked,\n    MAX(tr.lvl)                                                 AS chain_depth,\n    CAST(MAX(tr.wait_time) / 1000.0 AS decimal(18, 1))          AS longest_wait_s,\n    s.login_name,\n    s.host_name,\n    s.program_name,\n    s.status                                                    AS session_status,\n    s.open_transaction_count                                    AS open_tran,\n    DB_NAME(s.database_id)                                      AS [database],\n    CAST(DATEDIFF(second, s.last_request_end_time, SYSDATETIME()) AS int) AS idle_s,\n    LEFT(REPLACE(REPLACE(MAX(CAST(st.text AS nvarchar(max))), CHAR(13), N' '), CHAR(10), N' '), 1000) AS last_sql\nFROM tree AS tr\nINNER JOIN sys.dm_exec_sessions AS s ON s.session_id = tr.head\nLEFT JOIN sys.dm_exec_connections AS c ON c.session_id = s.session_id\nOUTER APPLY sys.dm_exec_sql_text(c.most_recent_sql_handle) AS st\nGROUP BY tr.head, s.login_name, s.host_name, s.program_name, s.status, s.open_transaction_count,\n         s.database_id, s.last_request_end_time\nORDER BY sessions_blocked DESC\nOPTION (MAXRECURSION 32);\n",
+          "rawSql": "-- Head blockers: sessions that block others but are not blocked themselves.\n-- A head blocker is often an idle (\"sleeping\") session with an open transaction.\n-- Blocking cycles have no head (every member is blocked), so cycle members are\n-- listed separately and labelled DEADLOCK CYCLE. The cycle walk records a\n-- comma-delimited path and stops when the next blocker is already on that path,\n-- so a live cycle cannot raise a MAXRECURSION error.\nSET NOCOUNT ON;\n;WITH edge_src AS (\n    -- Cross-session blocking seen by parallel worker threads (ecid > 0) only shows\n    -- up in sys.dm_os_waiting_tasks: the coordinator row in sys.dm_exec_requests\n    -- (ecid = 0) keeps blocking_session_id = 0. Intra-query parallel waits\n    -- (CXPACKET etc.) have blocking_session_id = session_id and are excluded.\n    SELECT\n        wt.session_id,\n        wt.blocking_session_id,\n        MAX(wt.wait_duration_ms) AS wait_ms,\n        MAX(wt.wait_type) AS wait_type,\n        MAX(CAST(wt.resource_description AS nvarchar(512))) AS wait_resource\n    FROM sys.dm_os_waiting_tasks AS wt\n    WHERE wt.session_id > 0\n      AND wt.blocking_session_id > 0\n      AND wt.blocking_session_id <> wt.session_id\n    GROUP BY wt.session_id, wt.blocking_session_id\n    UNION ALL\n    SELECT\n        r.session_id,\n        r.blocking_session_id,\n        CAST(r.wait_time AS bigint),\n        r.wait_type,\n        CAST(r.wait_resource AS nvarchar(512))\n    FROM sys.dm_exec_requests AS r\n    WHERE r.blocking_session_id > 0\n      AND r.blocking_session_id <> r.session_id\n),\nedges AS (\n    -- One row per (blocked session, blocker): 8 parallel workers blocked by the\n    -- same session count as 1 blocked session.\n    SELECT\n        es.session_id,\n        es.blocking_session_id,\n        MAX(es.wait_ms) AS wait_ms,\n        MAX(es.wait_type) AS wait_type,\n        MAX(es.wait_resource) AS wait_resource\n    FROM edge_src AS es\n    GROUP BY es.session_id, es.blocking_session_id\n),\nblocked_one AS (\n    -- The blocker a blocked session has waited on longest (usually its only blocker).\n    SELECT session_id, blocking_session_id, wait_ms, wait_type, wait_resource\n    FROM (\n        SELECT e.*, ROW_NUMBER() OVER (PARTITION BY e.session_id\n                                       ORDER BY e.wait_ms DESC, e.blocking_session_id) AS rn\n        FROM edges AS e\n    ) AS x\n    WHERE rn = 1\n),\nwalk AS (\n    SELECT\n        e.session_id AS origin_session_id,\n        e.blocking_session_id AS next_blocker,\n        CAST(',' + CAST(e.session_id AS varchar(12)) + ',' AS varchar(1000)) AS path,\n        CAST(0 AS int) AS is_cycle,\n        1 AS depth\n    FROM edges AS e\n    UNION ALL\n    SELECT\n        w.origin_session_id,\n        e.blocking_session_id,\n        CAST(w.path + CAST(e.session_id AS varchar(12)) + ',' AS varchar(1000)),\n        CAST(CASE WHEN w.path LIKE '%,' + CAST(e.blocking_session_id AS varchar(12)) + ',%'\n                  THEN 1 ELSE 0 END AS int),\n        w.depth + 1\n    FROM walk AS w\n    INNER JOIN edges AS e ON e.session_id = w.next_blocker\n    WHERE w.is_cycle = 0\n      AND w.depth < 50\n),\ncycle_members AS (\n    SELECT DISTINCT w.origin_session_id AS session_id\n    FROM walk AS w\n    WHERE w.is_cycle = 1\n      AND w.next_blocker = w.origin_session_id\n),\nb AS (\n    SELECT session_id, blocking_session_id, wait_ms AS wait_time\n    FROM edges\n),\ntree AS (\n    SELECT b.blocking_session_id AS head, b.session_id, 1 AS lvl, b.wait_time,\n           CAST(',' + CAST(b.blocking_session_id AS varchar(12)) + ',' + CAST(b.session_id AS varchar(12)) + ',' AS varchar(1000)) AS path,\n           CAST(0 AS int) AS is_cycle\n    FROM b\n    WHERE NOT EXISTS (SELECT 1 FROM b AS b2 WHERE b2.session_id = b.blocking_session_id)\n    UNION ALL\n    SELECT t.head, b.session_id, t.lvl + 1, b.wait_time,\n           CAST(t.path + CAST(b.session_id AS varchar(12)) + ',' AS varchar(1000)),\n           CAST(CASE WHEN t.path LIKE '%,' + CAST(b.session_id AS varchar(12)) + ',%' THEN 1 ELSE 0 END AS int)\n    FROM b INNER JOIN tree AS t ON b.blocking_session_id = t.session_id\n    WHERE t.lvl < 50\n      AND t.is_cycle = 0\n      AND t.path NOT LIKE '%,' + CAST(b.session_id AS varchar(12)) + ',%'\n),\nheads AS (\n    SELECT\n        tr.head                                                     AS head_blocker,\n        N'HEAD BLOCKER'                                             AS role,\n        COUNT(DISTINCT tr.session_id)                               AS sessions_blocked,\n        MAX(tr.lvl)                                                 AS chain_depth,\n        CAST(MAX(tr.wait_time) / 1000.0 AS decimal(18, 1))          AS longest_wait_s,\n        s.login_name,\n        s.host_name,\n        s.program_name,\n        s.status                                                    AS session_status,\n        s.open_transaction_count                                    AS open_tran,\n        DB_NAME(s.database_id)                                      AS [database],\n        CAST(DATEDIFF(second, s.last_request_end_time, SYSDATETIME()) AS int) AS idle_s,\n        LEFT(REPLACE(REPLACE(MAX(CAST(st.text AS nvarchar(max))), CHAR(13), N' '), CHAR(10), N' '), 1000) AS last_sql\n    FROM tree AS tr\n    INNER JOIN sys.dm_exec_sessions AS s ON s.session_id = tr.head\n    LEFT JOIN sys.dm_exec_connections AS c ON c.session_id = s.session_id\n    OUTER APPLY sys.dm_exec_sql_text(c.most_recent_sql_handle) AS st\n    GROUP BY tr.head, s.login_name, s.host_name, s.program_name, s.status, s.open_transaction_count,\n             s.database_id, s.last_request_end_time\n),\ncycles AS (\n    SELECT\n        cm.session_id                                               AS head_blocker,\n        N'DEADLOCK CYCLE'                                           AS role,\n        (SELECT COUNT(*) FROM edges AS e WHERE e.blocking_session_id = cm.session_id) AS sessions_blocked,\n        CAST(NULL AS int)                                           AS chain_depth,\n        CAST(r.wait_time / 1000.0 AS decimal(18, 1))                AS longest_wait_s,\n        s.login_name,\n        s.host_name,\n        s.program_name,\n        s.status                                                    AS session_status,\n        s.open_transaction_count                                    AS open_tran,\n        DB_NAME(s.database_id)                                      AS [database],\n        CAST(DATEDIFF(second, s.last_request_end_time, SYSDATETIME()) AS int) AS idle_s,\n        LEFT(REPLACE(REPLACE(COALESCE(CAST(st.text AS nvarchar(max)), N''), CHAR(13), N' '), CHAR(10), N' '), 1000) AS last_sql\n    FROM cycle_members AS cm\n    INNER JOIN sys.dm_exec_sessions AS s ON s.session_id = cm.session_id\n    LEFT JOIN sys.dm_exec_requests AS r ON r.session_id = cm.session_id\n    LEFT JOIN sys.dm_exec_connections AS c ON c.session_id = s.session_id\n    OUTER APPLY sys.dm_exec_sql_text(COALESCE(r.sql_handle, c.most_recent_sql_handle)) AS st\n)\nSELECT *\nFROM (\n    SELECT * FROM cycles\n    UNION ALL\n    SELECT * FROM heads\n) AS u\nORDER BY CASE WHEN u.role = N'DEADLOCK CYCLE' THEN 0 ELSE 1 END, u.sessions_blocked DESC\nOPTION (MAXRECURSION 50);\n",
           "refId": "A"
         }
       ],
@@ -923,6 +1081,38 @@
               {
                 "id": "custom.width",
                 "value": 380
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "role"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "DEADLOCK CYCLE": {
+                        "color": "red",
+                        "index": 0
+                      },
+                      "HEAD BLOCKER": {
+                        "color": "orange",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
               }
             ]
           }

@@ -134,5 +134,51 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(self.get("/alerts/webhook", b"not json")[0], 400)
 
 
+
+RING_EVENT = """<event name="xml_deadlock_report" package="sqlserver" timestamp="2026-12-29T16:57:05.123Z">
+  <data name="xml_report">
+    <value>
+      <deadlock>
+        <victim-list><victimProcess id="process1" spid="55" /></victim-list>
+        <process-list><process id="process1" spid="55" /></process-list>
+      </deadlock>
+    </value>
+  </data>
+</event>"""
+
+ESCAPED_RING_EVENT = """<event name="xml_deadlock_report" package="sqlserver" timestamp="2026-12-29T16:57:05.123Z">
+  <data name="xml_report">
+    <value>&lt;deadlock&gt;&lt;victim-list&gt;&lt;victimProcess id="process9" spid="71" /&gt;&lt;/victim-list&gt;&lt;/deadlock&gt;</value>
+  </data>
+</event>"""
+
+
+class DeadlockFeedTests(unittest.TestCase):
+    def test_ring_buffer_nested_deadlock(self):
+        xml = app._deadlock_xml_from_event(RING_EVENT)
+        self.assertIsNotNone(xml)
+        self.assertIn("<deadlock", xml)
+        self.assertEqual(app._victim_id(xml), "process1")
+
+    def test_ring_buffer_escaped_deadlock(self):
+        xml = app._deadlock_xml_from_event(ESCAPED_RING_EVENT)
+        self.assertIsNotNone(xml)
+        self.assertIn("process9", xml)
+        self.assertEqual(app._victim_id(xml), "process9")
+
+    def test_dedup_key_ignores_subsecond_and_source(self):
+        xml = app._deadlock_xml_from_event(RING_EVENT)
+        a = app.parse_event_timestamp("2026-12-29T16:57:05.123Z")
+        b = app.parse_event_timestamp("2026-12-29T16:57:05.900Z")
+        self.assertEqual(app._deadlock_dedup_key(a, xml), app._deadlock_dedup_key(b, xml))
+        c = app.parse_event_timestamp("2026-12-29T16:57:06.000Z")
+        self.assertNotEqual(app._deadlock_dedup_key(a, xml), app._deadlock_dedup_key(c, xml))
+
+    def test_queries_read_ring_buffer_and_files(self):
+        self.assertIn("ring_buffer", app.XE_RING_SQL)
+        self.assertIn("xml_deadlock_report", app.XE_RING_SQL)
+        self.assertIn("system_health*.xel", app.XE_FILE_SQL)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -55,6 +55,112 @@ metrics:
       ) AS k(kind, pages)
       GROUP BY k.kind
 
+
+  # ---- In-progress deadlock cycles -----------------------------------------
+  # Lives here, not in sqlserver_ops: that collector has min_interval 60s, and a
+  # blocking cycle usually lasts only until the lock monitor wakes (about every
+  # 5 seconds) and kills a victim. This collector runs on every scrape.
+  #
+  # Walks session_id -> blocking_session_id and records a comma-delimited path.
+  # Recursion stops as soon as the next blocker is already on the path
+  # (is_cycle = 1), so a cycle cannot run into the MAXRECURSION limit.
+  # A session is a cycle member when the walk returns to that same session.
+  # Cycles are counted by the lowest session_id in the cycle, so a 2-session
+  # cycle counts as 1. Every session in a cycle is itself waiting, so it has a
+  # request or a waiting task. Needs VIEW SERVER STATE.
+  - metric_name: mssql_live_deadlock_cycles
+    type: gauge
+    help: 'Blocking cycles in progress right now (mutual blocking that the lock monitor has not yet resolved by killing a victim). 0 when there is no cycle.'
+    values: [live_deadlock_cycles]
+    query: |
+      ;WITH edge_src AS (
+          -- Cross-session blocking seen by parallel worker threads (ecid > 0) only shows
+          -- up in sys.dm_os_waiting_tasks: the coordinator row in sys.dm_exec_requests
+          -- (ecid = 0) keeps blocking_session_id = 0. Intra-query parallel waits
+          -- (CXPACKET etc.) have blocking_session_id = session_id and are excluded.
+          SELECT
+              wt.session_id,
+              wt.blocking_session_id,
+              MAX(wt.wait_duration_ms) AS wait_ms,
+              MAX(wt.wait_type) AS wait_type,
+              MAX(CAST(wt.resource_description AS nvarchar(512))) AS wait_resource
+          FROM sys.dm_os_waiting_tasks AS wt
+          WHERE wt.session_id > 0
+            AND wt.blocking_session_id > 0
+            AND wt.blocking_session_id <> wt.session_id
+          GROUP BY wt.session_id, wt.blocking_session_id
+          UNION ALL
+          SELECT
+              r.session_id,
+              r.blocking_session_id,
+              CAST(r.wait_time AS bigint),
+              r.wait_type,
+              CAST(r.wait_resource AS nvarchar(512))
+          FROM sys.dm_exec_requests AS r
+          WHERE r.blocking_session_id > 0
+            AND r.blocking_session_id <> r.session_id
+      ),
+      edges AS (
+          -- One row per (blocked session, blocker): 8 parallel workers blocked by the
+          -- same session count as 1 blocked session.
+          SELECT
+              es.session_id,
+              es.blocking_session_id,
+              MAX(es.wait_ms) AS wait_ms,
+              MAX(es.wait_type) AS wait_type,
+              MAX(es.wait_resource) AS wait_resource
+          FROM edge_src AS es
+          GROUP BY es.session_id, es.blocking_session_id
+      ),
+      blocked_one AS (
+          -- The blocker a blocked session has waited on longest (usually its only blocker).
+          SELECT session_id, blocking_session_id, wait_ms, wait_type, wait_resource
+          FROM (
+              SELECT e.*, ROW_NUMBER() OVER (PARTITION BY e.session_id
+                                             ORDER BY e.wait_ms DESC, e.blocking_session_id) AS rn
+              FROM edges AS e
+          ) AS x
+          WHERE rn = 1
+      ),
+      walk AS (
+          SELECT
+              e.session_id AS origin_session_id,
+              e.blocking_session_id AS next_blocker,
+              CAST(',' + CAST(e.session_id AS varchar(12)) + ',' AS varchar(1000)) AS path,
+              CAST(0 AS int) AS is_cycle,
+              1 AS depth
+          FROM edges AS e
+          UNION ALL
+          SELECT
+              w.origin_session_id,
+              e.blocking_session_id,
+              CAST(w.path + CAST(e.session_id AS varchar(12)) + ',' AS varchar(1000)),
+              CAST(CASE WHEN w.path LIKE '%,' + CAST(e.blocking_session_id AS varchar(12)) + ',%'
+                        THEN 1 ELSE 0 END AS int),
+              w.depth + 1
+          FROM walk AS w
+          INNER JOIN edges AS e ON e.session_id = w.next_blocker
+          WHERE w.is_cycle = 0
+            AND w.depth < 50
+      ),
+      members AS (
+          SELECT DISTINCT w.origin_session_id, w.path
+          FROM walk AS w
+          WHERE w.is_cycle = 1
+            AND w.next_blocker = w.origin_session_id
+      ),
+      keyed AS (
+          SELECT (
+              SELECT MIN(TRY_CAST(s.value AS int))
+              FROM STRING_SPLIT(m.path, ',') AS s
+              WHERE s.value <> ''
+          ) AS cycle_key
+          FROM members AS m
+      )
+      SELECT COUNT(DISTINCT cycle_key) AS live_deadlock_cycles
+      FROM keyed
+      OPTION (MAXRECURSION 50)
+
 queries:
   - query_name: memory_grants
     query: |

@@ -21,7 +21,7 @@ Every dashboard has the same top tab bar: **Overview · Live Activity · Query S
 | **Index & Stats** | Uptime banner (index usage DMVs reset on restart, so it warns you before you drop a "month-end" index), stale statistics vs the 2016+ dynamic threshold, unused write-heavy indexes, hot-page lock and latch contention, and filtered missing-index candidates with a `CREATE INDEX` preview | [04-index-statistics](docs/screenshots/04-index-statistics.png) |
 | **Storage** | OS volume free % plus a 30-day "days until full" forecast (`predict_linear`), file sizes, VLFs, log reuse waits, TempDB breakdown | [05-storage](docs/screenshots/05-storage.png) |
 | **Always On** | Replica roles and topology, sync state and health, failover readiness, **estimated RTO** (`redo_queue / redo_rate`) and **RPO** (`last_commit_time` lag), send / redo queues and rates | [06-always-on](docs/screenshots/06-always-on.png) |
-| **Ops & Deadlocks** | Agent job failures, backup freshness, deadlocks (with the Deadlock Analyzer), failed logins and critical errors from Extended Events, memory clerks, config drift, suspect pages | [07-ops-deadlocks](docs/screenshots/07-ops-deadlocks.png) |
+| **Ops & Deadlocks** | Agent job failures, backup freshness, deadlocks (with the Deadlock Analyzer), live blocking cycles before a victim is killed, failed logins and critical errors from Extended Events, memory clerks, config drift, suspect pages | [07-ops-deadlocks](docs/screenshots/07-ops-deadlocks.png) |
 | **Security** | `sysadmin` / `securityadmin` membership plus a trend line (drift), SQL logins with `CHECK_POLICY` / `CHECK_EXPIRATION` OFF, orphaned users, and failed-login spikes per 5 minutes | [08-security](docs/screenshots/08-security.png) |
 | **Alerts** | The provisioned Grafana alert rules | [09-alert-rules](docs/screenshots/09-alert-rules.png) |
 | **Plan Visualizer** | plan-bridge on port 8080: plan_visualizer_v4.html, with a plan pre-loaded when opened from a dashboard | [10-live-plan](docs/screenshots/10-live-plan.png) |
@@ -73,7 +73,7 @@ sql_exporter/collectors/
   sqlserver_ops.collector.yml          Agent jobs, backups, deadlocks, blocking, memory, health, failed logins
   sqlserver_ag.collector.yml           AG roles, sync state, failover readiness, RTO / RPO, send / redo rates
   sqlserver_security.collector.yml     sysadmin / securityadmin members, login policy, uptime
-  sqlserver_activity.collector.yml     active requests, workspace memory grants, TempDB task space
+  sqlserver_activity.collector.yml     active requests, workspace memory grants, TempDB task space, live deadlock cycles
 prometheus/prometheus.yml
 grafana/provisioning/datasources/      Prometheus + "SQL Server - sql1" / "SQL Server - sql2"
 grafana/provisioning/dashboards/
@@ -135,7 +135,7 @@ Provisioned rules are read-only in the UI. To change a threshold, edit `alert-ru
 | `GET /plan?target=sql1&db=<db>&plan_id=<n>` | A Query Store plan, pre-loaded |
 | `GET /live-plan?target=sql1&session_id=<spid>[&plan_handle=0x…]` | The plan of a **running** request. It uses the in-flight actual plan from `sys.dm_exec_query_statistics_xml` (lightweight profiling, on by default since 2019) and falls back to the cached plan |
 | `GET /live-plan?target=sql1&plan_handle=0x…` | The cached plan for a plan handle (`sys.dm_exec_query_plan`, falling back to `dm_exec_text_query_plan`) |
-| `GET /deadlock?target=sql1[&ts=…]` | Deadlock Analyzer for a `system_health` deadlock graph, plus a `.xdl` download |
+| `GET /deadlock?target=sql1[&ts=…]` | Deadlock Analyzer for a `system_health` deadlock graph, plus a `.xdl` download. Reads the in-memory `ring_buffer` target and `system_health*.xel`, deduplicated, so a new deadlock is available before the file target flushes |
 | `POST /alerts/webhook`, `GET /alerts` | The Grafana alert webhook receiver and the last 200 notifications |
 | `GET /health` | JSON status |
 

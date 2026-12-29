@@ -309,8 +309,10 @@ def parse_plan_request(query: str) -> tuple[str, str, int]:
 #   GET /deadlock/download?target=sql1[&ts=...]   -> the .xdl file
 #
 # Deadlock graphs are read from the built-in system_health Extended Events
-# session: the event_file target (system_health*.xel) plus the ring_buffer
-# target as a fallback. Both need only VIEW SERVER STATE.
+# session: the in-memory ring_buffer target (available immediately) unioned
+# with the event_file target (system_health*.xel). The two sources are
+# deduplicated by UTC second and victim process id, so a deadlock that is in
+# both is returned once. Both need only VIEW SERVER STATE.
 # ---------------------------------------------------------------------------
 
 import xml.etree.ElementTree as ET
@@ -423,6 +425,25 @@ def _deadlock_xml_from_event(event_data: str) -> str | None:
     return None
 
 
+def _victim_id(xml: str) -> str:
+    """Victim process id from a <deadlock> graph, used to deduplicate sources."""
+    try:
+        root = ET.fromstring(xml)
+    except ET.ParseError:
+        return ""
+    victim = root.find("./victim-list/victimProcess")
+    if victim is None:
+        victim = root.find(".//victimProcess")
+    if victim is None:
+        return ""
+    return victim.get("id") or ""
+
+
+def _deadlock_dedup_key(ts: datetime, xml: str) -> tuple[str, str]:
+    """Same deadlock in the ring buffer and the .xel file: same UTC second + victim."""
+    return ts.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S"), _victim_id(xml)
+
+
 def fetch_deadlocks(target: str) -> tuple[list[dict], list[str]]:
     """Return deadlock events [{ts, xml}] sorted oldest first, and notes about sources."""
     host = TARGETS[target]
@@ -433,12 +454,16 @@ def fetch_deadlocks(target: str) -> tuple[list[dict], list[str]]:
         raise BridgeError(502, "Cannot connect to SQL Server",
                           f"plan-bridge could not connect to {target} ({host}:{SQL_PORT}) as {SQL_USER}. "
                           "Check that the instance is reachable from Docker and that the password in .env matches.")
-    found: dict[str, dict] = {}
+    found: dict[tuple[str, str], dict] = {}
     notes: list[str] = []
     errors: list[str] = []
     try:
-        for source, sql in (("system_health file target", XE_FILE_SQL),
-                            ("system_health ring buffer", XE_RING_SQL)):
+        # Ring buffer first so a deadlock that has not flushed to system_health*.xel
+        # yet is still returned. The file target then fills history. Duplicates
+        # (same UTC second and victim process id) keep the first source seen,
+        # which is the ring buffer when both contain the event.
+        for source, sql in (("system_health ring buffer", XE_RING_SQL),
+                            ("system_health file target", XE_FILE_SQL)):
             try:
                 cur = conn.cursor()
                 cur.execute(sql)
@@ -464,7 +489,7 @@ def fetch_deadlocks(target: str) -> tuple[list[dict], list[str]]:
                         ts = None
                 if ts is None:
                     continue
-                key = ts.isoformat(timespec="milliseconds")
+                key = _deadlock_dedup_key(ts, xml)
                 if key not in found:
                     found[key] = {"ts": ts, "xml": xml, "source": source}
                     count += 1

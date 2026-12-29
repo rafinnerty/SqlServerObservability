@@ -217,6 +217,51 @@ def check_alerting(metrics: set[str]) -> None:
         walk(pol)
 
 
+
+# ------------------------------------------------------------------ deadlock visibility
+def check_deadlock_visibility(metrics: set[str]) -> None:
+    if "mssql_live_deadlock_cycles" not in metrics:
+        err("collector metric mssql_live_deadlock_cycles is missing")
+    ops = os.path.join(ROOT, "grafana", "dashboards", "ops-security-deadlocks.json")
+    live = os.path.join(ROOT, "grafana", "dashboards", "live-activity-memory-grants.json")
+    for path, expect_range in ((ops, True), (live, False)):
+        with open(path, encoding="utf-8") as fh:
+            d = json.load(fh)
+        if d.get("refresh") != "10s":
+            err(f"{rel(path)}: refresh should be 10s, found {d.get('refresh')!r}")
+        intervals = (d.get("timepicker") or {}).get("refresh_intervals") or []
+        if "5s" not in intervals or "10s" not in intervals:
+            err(f"{rel(path)}: refresh intervals should include 5s and 10s")
+        if expect_range and d.get("time") != {"from": "now-1h", "to": "now"}:
+            err(f"{rel(path)}: default time range should be now-1h to now, found {d.get('time')!r}")
+        sqls = []
+        titles = []
+        for panel in iter_panels(d.get("panels")):
+            titles.append(panel.get("title") or "")
+            for t in panel.get("targets") or []:
+                if t.get("rawSql"):
+                    sqls.append(t["rawSql"])
+                expr = t.get("expr") or ""
+                if "mssql_live_deadlock_cycles" in expr:
+                    titles.append("metric-used")
+        blob = "\n".join(sqls)
+        if "metric-used" not in titles:
+            err(f"{rel(path)}: no panel uses mssql_live_deadlock_cycles")
+        if "MAXRECURSION 50" not in blob:
+            err(f"{rel(path)}: blocking queries should use OPTION (MAXRECURSION 50)")
+        if "DEADLOCK CYCLE" not in blob:
+            err(f"{rel(path)}: blocking queries should flag DEADLOCK CYCLE")
+        if path == ops:
+            recent = ""
+            for panel in iter_panels(d.get("panels")):
+                if (panel.get("title") or "").startswith("Recent Deadlocks"):
+                    recent = (panel.get("targets") or [{}])[0].get("rawSql") or ""
+            if "ring_buffer" not in recent or "system_health*.xel" not in recent:
+                err(f"{rel(path)}: Recent Deadlocks should read system_health ring_buffer and system_health*.xel")
+            if "ROW_NUMBER()" not in recent or "victim_id" not in recent:
+                err(f"{rel(path)}: Recent Deadlocks should deduplicate ring_buffer and .xel rows")
+
+
 # ------------------------------------------------------------------ compose & datasources
 def check_compose() -> None:
     doc = load_yaml(os.path.join(ROOT, "docker-compose.yml"))
@@ -246,6 +291,7 @@ def main() -> int:
     metrics = check_collectors()
     check_dashboards(metrics)
     check_alerting(metrics)
+    check_deadlock_visibility(metrics)
     check_compose()
     if ERRORS:
         print(f"{len(ERRORS)} problem(s):")
