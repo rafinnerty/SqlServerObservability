@@ -609,7 +609,7 @@ class TargetsConfigTests(unittest.TestCase):
         self.assertEqual([(t["name"], t["host"], t["port"]) for t in inv["targets"]],
                          [("sql1", "10.0.0.11", 1433), ("sql2", "10.0.0.12", 1433)])
         self.assertTrue(all(t["encrypt"] and t["trust_server_certificate"] for t in inv["targets"]))
-        self.assertFalse(any(t["host_exporter"]["enabled"] for t in inv["targets"]))
+        self.assertTrue(all(t["host_exporter"]["enabled"] for t in inv["targets"]))
         self.assertEqual(inv["targets"][0]["host_exporter"]["port"], 9182)
 
     def test_subset_parser_matches_pyyaml(self):
@@ -792,7 +792,11 @@ class RenderTargetsTests(unittest.TestCase):
         self.assertIn("sql1: 'sqlserver://sql_exporter_mon:__SQL_EXPORTER_PASSWORD__@10.0.0.11:1433?database=master"
                       "&encrypt=true&trustservercertificate=true&app+name=sql_exporter'", sx)
         self.assertIn("uid: mssql-sql2", out["grafana/provisioning/datasources/mssql.yml"])
-        self.assertTrue(out["prometheus/targets/host_exporters.yml"].rstrip().endswith("[]"))
+        hosts = out["prometheus/targets/host_exporters.yml"]
+        self.assertIn("- targets: ['10.0.0.11:9182']", hosts)
+        self.assertIn("- targets: ['10.0.0.12:9182']", hosts)
+        self.assertIn("target: 'sql1'", hosts)
+        self.assertIn("target: 'sql2'", hosts)
 
     def test_strict_tls_host_exporters_and_dashboard_links(self):
         inv = targets_config.parse_inventory(THREE_TARGETS)
