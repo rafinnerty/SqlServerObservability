@@ -1,0 +1,127 @@
+# Production overlay for the SQL Server observability stack.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+#
+# Adds, on top of docker-compose.yml (see docs/PRODUCTION.md for the full checklist):
+#   * Caddy: HTTPS on 80/443 (automatic ACME certificates, Caddy's internal CA or your own
+#     certificate), Grafana at /, plan-bridge at /bridge/ behind basic_auth (or SSO via
+#     forward_auth / oauth2-proxy, see caddy/Caddyfile).
+#   * No direct host ports for sql_exporter, Grafana or plan-bridge; Prometheus stays on
+#     127.0.0.1 only, for admins on the Docker host (or an SSH tunnel).
+#   * Docker secrets from ./secrets (gitignored) instead of passwords in .env:
+#       secrets/sql_exporter_password.txt   the sql_exporter_mon SQL login password
+#       secrets/grafana_admin_password.txt  the Grafana admin password
+#   * ./certs mounted at /etc/sqlobs/certs (read-only) so SQL Server certificates can be
+#     validated against your CA: set trust_server_certificate: false in targets.yml.
+#
+# Validate without starting anything:
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml config -q
+
+services:
+  sql_exporter:
+    ports: !reset []
+    environment:
+      SQL_EXPORTER_PASSWORD_FILE: /run/secrets/sql_exporter_password
+    secrets:
+      - sql_exporter_password
+    volumes:
+      - ./certs:/etc/sqlobs/certs:ro
+
+  prometheus:
+    # Local admin access only (never on BIND_HOST): http://127.0.0.1:9090 on the Docker host.
+    ports: !override
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
+
+  grafana:
+    ports: !reset []
+    # Exports SQL_EXPORTER_PASSWORD (used by the mssql datasources) from its Docker secret,
+    # then runs Grafana's own /run.sh.
+    entrypoint: ["/bin/sh", "/etc/sqlobs/grafana-entrypoint.sh"]
+    environment:
+      SQL_EXPORTER_PASSWORD_FILE: /run/secrets/sql_exporter_password
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_admin_password
+      GF_SERVER_ROOT_URL: "${GRAFANA_PUBLIC_URL:-https://localhost}"
+      GF_SECURITY_COOKIE_SECURE: "true"
+      GF_SECURITY_COOKIE_SAMESITE: "strict"
+      GF_SECURITY_STRICT_TRANSPORT_SECURITY: "true"
+      GF_SECURITY_DISABLE_GRAVATAR: "true"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_SNAPSHOTS_EXTERNAL_ENABLED: "false"
+    secrets:
+      - sql_exporter_password
+      - grafana_admin_password
+    volumes:
+      - ./grafana/docker-entrypoint.sh:/etc/sqlobs/grafana-entrypoint.sh:ro
+      - ./certs:/etc/sqlobs/certs:ro
+
+  plan-bridge:
+    ports: !reset []
+    environment:
+      SQL_EXPORTER_PASSWORD_FILE: /run/secrets/sql_exporter_password
+      # Public URLs normally come from public_urls in targets.yml; these override them.
+      PLAN_BRIDGE_BASE_URL: "${PLAN_BRIDGE_PUBLIC_URL:-}"
+      GRAFANA_PUBLIC_URL: "${GRAFANA_PUBLIC_URL:-}"
+    secrets:
+      - sql_exporter_password
+    volumes:
+      - ./certs:/etc/sqlobs/certs:ro
+
+  caddy:
+    image: caddy:2.11.9-alpine
+    container_name: caddy
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    ports:
+      - "${CADDY_HTTP_PORT:-80}:80"
+      - "${CADDY_HTTPS_PORT:-443}:443"
+      - "${CADDY_HTTPS_PORT:-443}:443/udp"
+    environment:
+      # Public host name, e.g. sqlmon.example.com (must resolve to this Docker host).
+      CADDY_SITE_ADDRESS: "${CADDY_SITE_ADDRESS:-localhost}"
+      # internal = Caddy's own CA (trust it on clients); an e-mail address = Let's Encrypt /
+      # ACME; or "/etc/sqlobs/certs/site.crt /etc/sqlobs/certs/site.key" for your own certificate.
+      CADDY_TLS: "${CADDY_TLS:-internal}"
+      # Login for /bridge/. Hash: docker run --rm caddy:2.11.9-alpine caddy hash-password
+      # Put it in .env in single quotes (bcrypt hashes contain $).
+      BRIDGE_BASIC_AUTH_USER: "${BRIDGE_BASIC_AUTH_USER:-dba}"
+      BRIDGE_BASIC_AUTH_HASH: "${BRIDGE_BASIC_AUTH_HASH:-}"
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./certs:/etc/sqlobs/certs:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      grafana:
+        condition: service_healthy
+      plan-bridge:
+        condition: service_healthy
+    mem_limit: ${CADDY_MEM_LIMIT:-256m}
+    cpus: ${CADDY_CPUS:-0.50}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2019/config/"]
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
+    networks:
+      - monitoring
+
+secrets:
+  sql_exporter_password:
+    file: ./secrets/sql_exporter_password.txt
+  grafana_admin_password:
+    file: ./secrets/grafana_admin_password.txt
+
+volumes:
+  caddy_data:
+  caddy_config:

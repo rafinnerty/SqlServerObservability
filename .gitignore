@@ -1,5 +1,18 @@
 # Local secrets
 .env
+.env.*
+!.env.example
+
+# Docker secrets for docker-compose.prod.yml - never commit real secret files
+secrets/*
+!secrets/README.md
+
+# Certificates and private keys (CA bundle for strict SQL Server TLS, site certificates)
+certs/*
+!certs/README.md
+*.key
+*.pem
+*.pfx
 
 # Runtime output
 *.log

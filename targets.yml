@@ -1,0 +1,66 @@
+# targets.yml - the single source of truth for which SQL Servers are monitored.
+#
+# After editing this file, regenerate the derived config and restart the stack:
+#   python tools/render_targets.py          (or, with no Python installed on Windows:)
+#   docker run --rm -v "${PWD}:/repo" -w /repo python:3.12.16-slim python tools/render_targets.py
+#   docker compose up -d --force-recreate
+#
+# render_targets.py writes (never edit these by hand; CI runs --check so they cannot drift):
+#   sql_exporter/sql_exporter.yml                 one sql_exporter target per SQL Server
+#   grafana/provisioning/datasources/mssql.yml    one Grafana mssql datasource per SQL Server
+#   prometheus/targets/host_exporters.yml         windows_exporter / node_exporter scrape targets
+#   the plan-bridge links in grafana/dashboards/*.json (public_urls.plan_bridge)
+# plan-bridge reads this file directly (mounted read-only at /app/targets.yml).
+#
+# Keys (per target, or under defaults:)
+#   name                      lower-case label used everywhere (target="sql1" in Prometheus)
+#   host                      DNS name or IPv4 address. With strict TLS use the name on the certificate.
+#   port                      default 1433
+#   database                  default master
+#   encrypt                   default true (encrypt the whole connection)
+#   trust_server_certificate  true  = do not validate the server certificate (lab / self-signed)
+#                             false = validate it against ca_file (production; see docs/PRODUCTION.md)
+#   ca_file                   CA bundle path INSIDE the containers, default /etc/sqlobs/certs/ca.crt
+#                             (docker-compose.prod.yml mounts ./certs there)
+#   host_name_in_certificate  optional: name on the certificate when it differs from host
+#   host_exporter             optional OS metrics for the Host OS dashboard:
+#                               enabled: false | true
+#                               type:    windows (windows_exporter, port 9182) | linux (node_exporter, port 9100)
+#                               port:    override the exporter port
+#                               host:    override the exporter address (defaults to host)
+
+# SQL login used by sql_exporter, Grafana and plan-bridge (see scripts/create-monitoring-login.sql).
+sql_user: sql_exporter_mon
+
+# Where browsers reach Grafana and plan-bridge. Change these when the stack sits behind
+# the production reverse proxy, e.g. grafana: https://sqlmon.example.com and
+# plan_bridge: https://sqlmon.example.com/bridge
+public_urls:
+  grafana: http://localhost:3000
+  plan_bridge: http://localhost:8080
+
+defaults:
+  port: 1433
+  database: master
+  encrypt: true
+  trust_server_certificate: true   # lab: self-signed certificates. Production: false + CA bundle.
+  host_exporter:
+    enabled: false
+    type: windows
+
+targets:
+  - name: sql1
+    host: 10.0.0.11
+    port: 1433
+    host_exporter:
+      enabled: false   # true once windows_exporter is listening on 10.0.0.11:9182
+      type: windows
+      port: 9182
+
+  - name: sql2
+    host: 10.0.0.12
+    port: 1433
+    host_exporter:
+      enabled: false
+      type: windows
+      port: 9182

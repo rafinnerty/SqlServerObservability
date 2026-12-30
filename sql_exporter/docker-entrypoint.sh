@@ -1,14 +1,29 @@
 #!/bin/sh
-# Renders sql_exporter.yml with the password from SQL_EXPORTER_PASSWORD, then
-# starts sql_exporter. Runs as user "nobody" inside the BusyBox-based image.
+# Renders sql_exporter.yml with the password from SQL_EXPORTER_PASSWORD (or from the
+# file named by SQL_EXPORTER_PASSWORD_FILE, e.g. the Docker secret
+# /run/secrets/sql_exporter_password used by docker-compose.prod.yml), then starts
+# sql_exporter. Runs as user "nobody" inside the BusyBox-based image.
 set -eu
 
 TEMPLATE=/etc/sql_exporter/sql_exporter.yml
 RUNTIME_DIR=/tmp/sql_exporter
 RUNTIME_CONFIG="$RUNTIME_DIR/sql_exporter.yml"
 
+# Docker secrets: the file wins over the plain variable. Carriage returns, trailing newlines
+# (e.g. a secret file saved by Notepad) and a UTF-8 BOM are stripped.
+if [ -n "${SQL_EXPORTER_PASSWORD_FILE:-}" ]; then
+  if [ ! -r "$SQL_EXPORTER_PASSWORD_FILE" ]; then
+    echo "sql_exporter entrypoint: SQL_EXPORTER_PASSWORD_FILE=$SQL_EXPORTER_PASSWORD_FILE is not readable." >&2
+    exit 1
+  fi
+  SQL_EXPORTER_PASSWORD=$(tr -d '\r' < "$SQL_EXPORTER_PASSWORD_FILE")
+  BOM=$(printf '\357\273\277')
+  SQL_EXPORTER_PASSWORD=${SQL_EXPORTER_PASSWORD#"$BOM"}
+fi
+
 if [ -z "${SQL_EXPORTER_PASSWORD:-}" ]; then
-  echo "sql_exporter entrypoint: SQL_EXPORTER_PASSWORD is not set. Copy .env.example to .env and set it." >&2
+  echo "sql_exporter entrypoint: SQL_EXPORTER_PASSWORD is not set. Copy .env.example to .env and set it" >&2
+  echo "(or set SQL_EXPORTER_PASSWORD_FILE to a Docker secret file)." >&2
   exit 1
 fi
 

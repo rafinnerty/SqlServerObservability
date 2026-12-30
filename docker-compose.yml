@@ -1,24 +1,49 @@
 # SQL Server observability stack: sql_exporter -> Prometheus -> Grafana,
 # plus plan-bridge, which opens Query Store plans in plan_visualizer_v4.html, analyses
-# deadlocks and tracks acknowledgeable Always On failovers.
+# deadlocks, keeps the Grafana alert history and tracks acknowledgeable Always On failovers.
 #
 # SECURITY: plan-bridge has no built-in authentication. Every port is published on
 # BIND_HOST (default 127.0.0.1, this machine only). Put an authenticating reverse proxy
 # in front before exposing anything beyond localhost; do not just bind 0.0.0.0.
-# Start from this folder:  docker compose up -d --build
+# docker-compose.prod.yml adds exactly that (Caddy HTTPS + auth, Docker secrets, strict
+# SQL Server TLS): see docs/PRODUCTION.md.
+#
+# Lab / local:   docker compose up -d --build
+# Production:    docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+#
+# Which SQL Servers are monitored is defined once, in targets.yml
+# (python tools/render_targets.py regenerates the per-service files from it).
 #
 # Image versions are pinned to the exact versions tested on the lab (Dec 2026);
 # bump them deliberately and let CI (sql_exporter --config.check, promtool) check the configs.
+#
+# Hardening on every service: no-new-privileges, all Linux capabilities dropped, memory
+# and CPU limits (override with the *_MEM_LIMIT / *_CPUS variables in .env), a real
+# healthcheck and rotated json-file logs.
 name: sql-observability
+
+x-hardening: &hardening
+  restart: unless-stopped
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+  networks:
+    - monitoring
 
 services:
   sql_exporter:
+    <<: *hardening
     image: burningalchemist/sql_exporter:0.25.1
     container_name: sql_exporter
-    restart: unless-stopped
     # sql_exporter does not expand ${VAR} inside its YAML, so a tiny BusyBox
-    # entrypoint writes the password from the environment into a runtime copy
-    # of the config (in /tmp) and then starts the exporter.
+    # entrypoint writes the password from the environment (or SQL_EXPORTER_PASSWORD_FILE)
+    # into a runtime copy of the config (in /tmp) and then starts the exporter.
     entrypoint: ["/bin/sh", "/etc/sql_exporter/docker-entrypoint.sh"]
     env_file:
       - .env
@@ -26,38 +51,56 @@ services:
       - "${BIND_HOST:-127.0.0.1}:${SQL_EXPORTER_PORT:-9399}:9399"
     volumes:
       - ./sql_exporter:/etc/sql_exporter:ro
-    networks:
-      - monitoring
+    mem_limit: ${SQL_EXPORTER_MEM_LIMIT:-256m}
+    cpus: ${SQL_EXPORTER_CPUS:-0.50}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9399/healthz"]
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
 
   prometheus:
+    <<: *hardening
     image: prom/prometheus:v3.17.0
     container_name: prometheus
-    restart: unless-stopped
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
-      - --storage.tsdb.retention.time=30d
+      # Whichever limit is reached first wins: 30 days or 10 GB on disk.
+      - --storage.tsdb.retention.time=${PROMETHEUS_RETENTION_TIME:-30d}
+      - --storage.tsdb.retention.size=${PROMETHEUS_RETENTION_SIZE:-10GB}
     ports:
       - "${BIND_HOST:-127.0.0.1}:${PROMETHEUS_PORT:-9090}:9090"
     volumes:
       - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      # file_sd targets for the host_os job, generated from targets.yml.
+      - ./prometheus/targets:/etc/prometheus/targets:ro
       - prometheus-data:/prometheus
     depends_on:
       - sql_exporter
-    networks:
-      - monitoring
+    mem_limit: ${PROMETHEUS_MEM_LIMIT:-2g}
+    cpus: ${PROMETHEUS_CPUS:-1.0}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/-/ready"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
 
   grafana:
+    <<: *hardening
     image: grafana/grafana-oss:13.0.2
     container_name: grafana
-    restart: unless-stopped
     env_file:
       - .env
     environment:
       GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
       # Used by grafana/provisioning/datasources/mssql.yml (${SQL_EXPORTER_PASSWORD}).
       # env_file already loads it from .env; listed here so the dependency is visible.
-      SQL_EXPORTER_PASSWORD: "${SQL_EXPORTER_PASSWORD}"
+      SQL_EXPORTER_PASSWORD: "${SQL_EXPORTER_PASSWORD:-}"
     ports:
       - "${BIND_HOST:-127.0.0.1}:${GRAFANA_PORT:-3000}:3000"
     volumes:
@@ -66,14 +109,20 @@ services:
       - grafana-data:/var/lib/grafana
     depends_on:
       - prometheus
-    networks:
-      - monitoring
+    mem_limit: ${GRAFANA_MEM_LIMIT:-1g}
+    cpus: ${GRAFANA_CPUS:-1.0}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/api/health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
 
   plan-bridge:
+    <<: *hardening
     build: ./plan-bridge
     image: sql-observability-plan-bridge:local
     container_name: plan-bridge
-    restart: unless-stopped
     env_file:
       - .env
     environment:
@@ -81,14 +130,24 @@ services:
       # .env only changes the published host port below.
       PLAN_BRIDGE_LISTEN_PORT: "8080"
       PLAN_BRIDGE_DATA_DIR: /data
-    # No built-in login: keep BIND_HOST=127.0.0.1 or put an authenticating reverse proxy in front.
+      TARGETS_FILE: /app/targets.yml
+    # No built-in login: keep BIND_HOST=127.0.0.1 or use docker-compose.prod.yml (Caddy + auth).
     ports:
       - "${BIND_HOST:-127.0.0.1}:${PLAN_BRIDGE_PORT:-8080}:8080"
     volumes:
-      # Always On failover events and acknowledgements (failovers.json) survive rebuilds.
+      # failovers.json (Always On failover events and acknowledgements) and alerts.json
+      # (Grafana alert notification history) survive restarts and rebuilds.
       - plan_bridge_data:/data
-    networks:
-      - monitoring
+      # The servers plan-bridge may query (single source of truth, read-only).
+      - ./targets.yml:/app/targets.yml:ro
+    mem_limit: ${PLAN_BRIDGE_MEM_LIMIT:-512m}
+    cpus: ${PLAN_BRIDGE_CPUS:-0.50}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=3).status == 200 else 1)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
 
 networks:
   monitoring:

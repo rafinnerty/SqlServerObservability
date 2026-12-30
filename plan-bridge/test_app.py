@@ -27,6 +27,11 @@ except ImportError:  # CI without the wheel: a stub is enough, nothing connects
     stub.connect = lambda **kw: (_ for _ in ()).throw(_Err("stub"))
     sys.modules["pymssql"] = stub
 
+# Alert history and failover state are written to PLAN_BRIDGE_DATA_DIR; keep test runs out of /data.
+import tempfile as _tempfile  # noqa: E402
+
+os.environ.setdefault("PLAN_BRIDGE_DATA_DIR", _tempfile.mkdtemp(prefix="pb-test-data-"))
+
 import app  # noqa: E402
 
 SAMPLE_PLAN = ('<?xml version="1.0" encoding="utf-16"?><ShowPlanXML xmlns="http://schemas.microsoft.com/'
@@ -530,6 +535,289 @@ class FailoverRouteTests(FailoverTestBase):
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(body)["event"]["ack_by"], "Richard")
         self.assertIn("/ag-failovers", json.loads(self.request("/health")[2])["endpoints"])
+
+
+# ---------------------------------------------------------------------------
+# Production hardening: targets.yml, *_FILE secrets, persistent alerts, public URLs,
+# tools/render_targets.py
+# ---------------------------------------------------------------------------
+import importlib.util  # noqa: E402
+
+import targets_config  # noqa: E402
+
+REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+
+
+def load_render_targets():
+    spec = importlib.util.spec_from_file_location("render_targets", os.path.join(REPO_ROOT, "tools", "render_targets.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class EnvPatch:
+    """Temporarily set (value) or remove (None) environment variables."""
+
+    def __init__(self, **values):
+        self.values = values
+        self.saved = {}
+
+    def __enter__(self):
+        for k, v in self.values.items():
+            self.saved[k] = os.environ.get(k)
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        return self
+
+    def __exit__(self, *exc):
+        for k, v in self.saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
+THREE_TARGETS = """# test inventory
+sql_user: mon_login
+public_urls:
+  grafana: https://sqlmon.example.com
+  plan_bridge: https://sqlmon.example.com/bridge
+defaults:
+  trust_server_certificate: false
+targets:
+  - name: sql1
+    host: sql1.raf.com
+  - name: sql2
+    host: sql2.raf.com
+    port: 14330
+    host_exporter:
+      enabled: true
+  - name: pgbox
+    host: 10.0.0.30
+    trust_server_certificate: true
+    host_exporter:
+      enabled: true
+      type: linux
+"""
+
+
+class TargetsConfigTests(unittest.TestCase):
+    def test_repo_targets_yml(self):
+        inv = targets_config.load_inventory(os.path.join(REPO_ROOT, "targets.yml"))
+        self.assertEqual([(t["name"], t["host"], t["port"]) for t in inv["targets"]],
+                         [("sql1", "10.0.0.11", 1433), ("sql2", "10.0.0.12", 1433)])
+        self.assertTrue(all(t["encrypt"] and t["trust_server_certificate"] for t in inv["targets"]))
+        self.assertFalse(any(t["host_exporter"]["enabled"] for t in inv["targets"]))
+        self.assertEqual(inv["targets"][0]["host_exporter"]["port"], 9182)
+
+    def test_subset_parser_matches_pyyaml(self):
+        try:
+            import yaml
+        except ImportError:
+            self.skipTest("PyYAML not installed")
+        with open(os.path.join(REPO_ROOT, "targets.yml"), encoding="utf-8") as fh:
+            text = fh.read()
+        self.assertEqual(targets_config.parse_yaml_subset(text), yaml.safe_load(text))
+        sample = "a:\n  - x\n  - 'y # z'\n  - k: 1\n    m: []\nb: {}\nc: true\nd:\n- 1\n- -2\n"
+        self.assertEqual(targets_config.parse_yaml_subset(sample), yaml.safe_load(sample))
+
+    def test_defaults_and_validation(self):
+        inv = targets_config.parse_inventory("targets:\n  - name: a\n    host: h1\n    host_exporter:\n      type: linux\n")
+        t = inv["targets"][0]
+        self.assertEqual((t["port"], t["database"], t["ca_file"]), (1433, "master", None))
+        self.assertEqual(t["host_exporter"], {"enabled": False, "type": "linux", "host": "h1", "port": 9100})
+        strict = targets_config.parse_inventory("defaults:\n  trust_server_certificate: false\ntargets:\n  - name: a\n    host: h\n")
+        self.assertEqual(strict["targets"][0]["ca_file"], targets_config.DEFAULT_CA_FILE)
+        for bad in ("targets: []", "targets:\n  - name: SQL1\n    host: x", "targets:\n  - name: a\n    host: 'x y'",
+                    "targets:\n  - name: a\n    host: b\n    port: 70000", "targets:\n  - name: a\n    host: b\n  - name: a\n    host: c",
+                    "nope: 1\ntargets:\n  - name: a\n    host: b", "targets:\n  - name: a\n    host: b\n    encrypt: maybe",
+                    "targets:\n\t- name: a", "targets:\n  - name: a\n    host: b\n    host_exporter:\n      type: mac"):
+            with self.assertRaises(targets_config.TargetsError, msg=bad):
+                targets_config.parse_inventory(bad)
+
+    def test_plan_bridge_targets_override_syntax(self):
+        self.assertEqual(targets_config.parse_targets_override("SQL1=10.0.0.11:1433, sql3=sql3.raf.com"),
+                         {"sql1": ("10.0.0.11", 1433), "sql3": ("sql3.raf.com", 1433)})
+        for bad in ("sql1", "sql1=bad host", "sql1=h:port", ","):
+            with self.assertRaises(targets_config.TargetsError, msg=bad):
+                targets_config.parse_targets_override(bad)
+
+
+class TargetLoadingTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="pb-targets-")
+        self.path = os.path.join(self.tmp, "targets.yml")
+        with open(self.path, "w", encoding="utf-8") as fh:
+            fh.write(THREE_TARGETS)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_app_uses_repo_targets_by_default(self):
+        self.assertEqual(app.TARGETS, {"sql1": "10.0.0.11", "sql2": "10.0.0.12"})
+        self.assertTrue(app.TARGETS_SOURCE.endswith("targets.yml"), app.TARGETS_SOURCE)
+        self.assertEqual(app.target_port("10.0.0.12"), 1433)
+
+    def test_targets_file_env(self):
+        with EnvPatch(TARGETS_FILE=self.path, PLAN_BRIDGE_TARGETS=None):
+            specs, source, urls, user = app.load_target_specs()
+        self.assertEqual(source, self.path)
+        self.assertEqual(sorted(specs), ["pgbox", "sql1", "sql2"])
+        self.assertEqual((specs["sql2"]["host"], specs["sql2"]["port"]), ("sql2.raf.com", 14330))
+        self.assertFalse(specs["sql1"]["trust_server_certificate"])
+        self.assertEqual(specs["sql1"]["ca_file"], targets_config.DEFAULT_CA_FILE)
+        self.assertTrue(specs["pgbox"]["trust_server_certificate"])
+        self.assertEqual(urls["plan_bridge"], "https://sqlmon.example.com/bridge")
+        self.assertEqual(user, "mon_login")
+
+    def test_plan_bridge_targets_env_wins(self):
+        with EnvPatch(TARGETS_FILE=self.path, PLAN_BRIDGE_TARGETS="sqlx=10.9.9.9:2000"):
+            specs, source, _, _ = app.load_target_specs()
+        self.assertEqual(source, "PLAN_BRIDGE_TARGETS")
+        self.assertEqual(specs, {"sqlx": {"host": "10.9.9.9", "port": 2000, "trust_server_certificate": True,
+                                          "ca_file": None}})
+
+    def test_missing_file_falls_back_and_invalid_file_is_fatal(self):
+        with EnvPatch(TARGETS_FILE=os.path.join(self.tmp, "absent.yml"), PLAN_BRIDGE_TARGETS=None, SQL1_HOST="sqlA"):
+            specs, source, _, _ = app.load_target_specs()
+        self.assertEqual(source, "built-in defaults")
+        self.assertEqual(specs["sql1"]["host"], "sqlA")
+        with open(self.path, "w", encoding="utf-8") as fh:
+            fh.write("targets:\n  - name: BAD\n    host: x\n")
+        with EnvPatch(TARGETS_FILE=self.path, PLAN_BRIDGE_TARGETS=None):
+            with self.assertRaises(RuntimeError):
+                app.load_target_specs()
+
+
+class SecretFileTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="pb-secret-")
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_file_wins_and_newlines_and_bom_are_stripped(self):
+        path = os.path.join(self.tmp, "sql_exporter_password")
+        with open(path, "wb") as fh:
+            fh.write("\ufeffS3cr3t:@/#pw\r\n".encode("utf-8"))
+        with EnvPatch(SQL_EXPORTER_PASSWORD="from-env", SQL_EXPORTER_PASSWORD_FILE=path):
+            self.assertEqual(app.read_secret("SQL_EXPORTER_PASSWORD"), "S3cr3t:@/#pw")
+        with EnvPatch(SQL_EXPORTER_PASSWORD="from-env", SQL_EXPORTER_PASSWORD_FILE=None):
+            self.assertEqual(app.read_secret("SQL_EXPORTER_PASSWORD"), "from-env")
+        with EnvPatch(SQL_EXPORTER_PASSWORD="from-env", SQL_EXPORTER_PASSWORD_FILE=os.path.join(self.tmp, "nope")):
+            with self.assertLogs("plan-bridge", level="ERROR"):
+                self.assertEqual(app.read_secret("SQL_EXPORTER_PASSWORD"), "")
+
+
+class PersistentAlertTests(FailoverTestBase):
+    def tearDown(self):
+        with app.ALERT_LOCK:
+            app.ALERT_LOG.clear()
+        super().tearDown()
+
+    def test_alerts_survive_reload(self):
+        with app.ALERT_LOCK:
+            app.ALERT_LOG.clear()
+        app.record_alert_notification({"status": "firing", "alerts": [
+            {"status": "firing", "labels": {"alertname": "SQL Server down", "severity": "critical", "target": "sql2"},
+             "annotations": {"summary": "sql2 unreachable"}, "startsAt": "2026-12-30T10:00:00Z"}]})
+        app.record_alert_notification({"status": "resolved", "alerts": [
+            {"status": "resolved", "labels": {"alertname": "SQL Server down", "target": "sql2"}, "annotations": {}}]})
+        path = os.path.join(self.tmp, "alerts.json")
+        self.assertTrue(os.path.isfile(path))
+        self.assertEqual([f for f in os.listdir(self.tmp) if f.startswith(".alerts-")], [])
+        with app.ALERT_LOCK:
+            app.ALERT_LOG.clear()          # simulate a container restart
+        self.assertEqual(app.load_alert_log(), 2)
+        items = list(app.ALERT_LOG)
+        self.assertEqual([i["status"] for i in items], ["resolved", "firing"])
+        self.assertEqual(items[1]["summary"], "sql2 unreachable")
+        self.assertEqual(items[1]["received"].tzinfo, timezone.utc)
+        page = app.render_alerts_page()
+        self.assertIn("SQL Server down", page)
+        self.assertIn("alerts.json", page)
+
+    def test_ring_is_capped_and_corrupt_file_is_ignored(self):
+        for i in range(app.ALERT_LOG.maxlen + 5):
+            app.record_alert_notification({"alerts": [{"status": "firing", "labels": {"alertname": f"a{i}"}}]})
+        with open(os.path.join(self.tmp, "alerts.json"), encoding="utf-8") as fh:
+            self.assertEqual(len(json.load(fh)["notifications"]), app.ALERT_LOG.maxlen)
+        with open(os.path.join(self.tmp, "alerts.json"), "w", encoding="utf-8") as fh:
+            fh.write("{not json")
+        with self.assertLogs("plan-bridge", level="WARNING"):
+            self.assertEqual(app.load_alert_log(), 0)
+
+
+class PublicUrlTests(unittest.TestCase):
+    def setUp(self):
+        self.saved = (app.ROOT_PATH, app.GRAFANA_PUBLIC_URL, app.PLAN_BRIDGE_BASE_URL)
+
+    def tearDown(self):
+        app.ROOT_PATH, app.GRAFANA_PUBLIC_URL, app.PLAN_BRIDGE_BASE_URL = self.saved
+
+    def test_lab_defaults_leave_pages_unchanged(self):
+        page = '<a href="/alerts">x</a><a href="http://localhost:3000/d/x">g</a>'
+        self.assertEqual(app.public_html(page), page)
+        self.assertEqual(app.public_path("/ag-failovers?acked=1"), "/ag-failovers?acked=1")
+
+    def test_reverse_proxy_subpath(self):
+        app.ROOT_PATH = app._root_path("/bridge/")
+        app.GRAFANA_PUBLIC_URL = "https://sqlmon.example.com"
+        app.PLAN_BRIDGE_BASE_URL = "https://sqlmon.example.com/bridge"
+        page = app.public_html('<form action="/ag-failovers/ack"><a href="/alerts">a</a>'
+                               '<a href="http://localhost:3000/d/sql-server-overview">o</a>'
+                               'http://localhost:8080/deadlock?target=sql1</form>')
+        self.assertIn('action="/bridge/ag-failovers/ack"', page)
+        self.assertIn('href="/bridge/alerts"', page)
+        self.assertIn('href="https://sqlmon.example.com/d/sql-server-overview"', page)
+        self.assertIn("https://sqlmon.example.com/bridge/deadlock?target=sql1", page)
+        self.assertEqual(app.public_path("/ag-failovers?acked=1"), "/bridge/ag-failovers?acked=1")
+        self.assertEqual(app._root_path(""), "")
+        self.assertEqual(app._root_path("/"), "")
+
+
+class RenderTargetsTests(unittest.TestCase):
+    def setUp(self):
+        self.rt = load_render_targets()
+
+    def test_repo_is_in_sync(self):
+        self.assertEqual(self.rt.main(["--check"]), 0)
+
+    def test_lab_render_matches_existing_dsn_shape(self):
+        inv = targets_config.load_inventory(os.path.join(REPO_ROOT, "targets.yml"))
+        out = self.rt.outputs(inv)
+        sx = out["sql_exporter/sql_exporter.yml"]
+        self.assertIn("sql1: 'sqlserver://sql_exporter_mon:__SQL_EXPORTER_PASSWORD__@10.0.0.11:1433?database=master"
+                      "&encrypt=true&trustservercertificate=true&app+name=sql_exporter'", sx)
+        self.assertIn("uid: mssql-sql2", out["grafana/provisioning/datasources/mssql.yml"])
+        self.assertTrue(out["prometheus/targets/host_exporters.yml"].rstrip().endswith("[]"))
+
+    def test_strict_tls_host_exporters_and_dashboard_links(self):
+        inv = targets_config.parse_inventory(THREE_TARGETS)
+        out = self.rt.outputs(inv)
+        sx = out["sql_exporter/sql_exporter.yml"]
+        self.assertIn("mon_login:__SQL_EXPORTER_PASSWORD__@sql2.raf.com:14330?", sx)
+        self.assertIn("trustservercertificate=false&certificate=/etc/sqlobs/certs/ca.crt", sx)
+        self.assertIn("@10.0.0.30:1433?database=master&encrypt=true&trustservercertificate=true&app", sx)
+        ds = out["grafana/provisioning/datasources/mssql.yml"]
+        self.assertIn("tlsSkipVerify: false", ds)
+        self.assertIn("sslRootCertFile: '/etc/sqlobs/certs/ca.crt'", ds)
+        hosts = out["prometheus/targets/host_exporters.yml"]
+        self.assertIn("- targets: ['sql2.raf.com:9182']", hosts)
+        self.assertIn("target: 'pgbox'", hosts)
+        self.assertNotIn("sql1.raf.com", hosts)
+        dash = out["grafana/dashboards/sql-server-overview.json"]
+        self.assertIn("https://sqlmon.example.com/bridge/ag-failovers", dash)
+        self.assertNotIn("http://localhost:8080", dash)
+        json.loads(dash)
+        try:
+            import yaml
+        except ImportError:
+            return
+        self.assertEqual(len(yaml.safe_load(hosts)), 2)
+        self.assertEqual(len(yaml.safe_load(sx)["jobs"][0]["static_configs"][0]["targets"]), 3)
 
 
 if __name__ == "__main__":

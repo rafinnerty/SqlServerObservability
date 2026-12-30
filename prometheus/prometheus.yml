@@ -26,3 +26,16 @@ scrape_configs:
     scrape_timeout: 10s
     static_configs:
       - targets: ["plan-bridge:8080"]
+
+  # Host OS metrics (windows_exporter on Windows, node_exporter on Linux) for the
+  # Host OS dashboard. Targets come from prometheus/targets/host_exporters.yml, which
+  # tools/render_targets.py generates from host_exporter in targets.yml. The file is an
+  # empty list until a host exporter is enabled, so this job then simply has no targets.
+  # Prometheus re-reads the file when it changes (no restart needed).
+  - job_name: host_os
+    scrape_interval: 30s
+    scrape_timeout: 10s
+    file_sd_configs:
+      - files:
+          - /etc/prometheus/targets/host_exporters.yml
+        refresh_interval: 1m

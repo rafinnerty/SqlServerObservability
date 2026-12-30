@@ -3,12 +3,15 @@
 [![CI](https://github.com/rafinnerty/SqlServerObservability/actions/workflows/ci.yml/badge.svg)](https://github.com/rafinnerty/SqlServerObservability/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-A Docker Compose monitoring stack for SQL Server built for DBAs: **sql_exporter → Prometheus → Grafana**, with 8 dashboard tabs, 11 provisioned alert rules, and **plan-bridge**. plan-bridge opens Query Store and *live* execution plans in [plan_visualizer_v4.html](https://github.com/rafinnerty/dbaStuff) with one click, includes a Deadlock Analyzer, and tracks **Always On failovers** (how long ago, with a one-click **Acknowledge**). The monitoring login is least-privilege throughout: no `sysadmin` and no `securityadmin`.
+A Docker Compose monitoring stack for SQL Server built for DBAs: **sql_exporter → Prometheus → Grafana**, with 9 dashboard tabs (including **Host OS** metrics), 11 provisioned alert rules, and **plan-bridge**. plan-bridge opens Query Store and *live* execution plans in [plan_visualizer_v4.html](https://github.com/rafinnerty/dbaStuff) with one click, includes a Deadlock Analyzer, and tracks **Always On failovers** (how long ago, with a one-click **Acknowledge**). The monitoring login is least-privilege throughout: no `sysadmin` and no `securityadmin`.
 
 > [!IMPORTANT]
 > **Security: local-only by default.** plan-bridge, which serves execution plans, deadlock graphs, alert history and Always On failover acknowledgements, has **no built-in authentication**. Anyone who can reach port 8080 can read query text and plans and acknowledge failovers.
 > - All four services publish on `BIND_HOST=127.0.0.1` by default, so only the machine running Docker can reach them. That is safe for local and home-lab use.
 > - If you ever expose the stack beyond localhost (for a team, say), put it behind an **authenticating reverse proxy** (SSO / OAuth2 proxy, TLS plus auth) rather than setting `BIND_HOST=0.0.0.0`. See [Bind address and ports](#bind-address-and-ports).
+> - The **production overlay** does exactly that: `docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d` adds Caddy (HTTPS + auth), Docker secrets and strict SQL Server TLS. See **[docs/PRODUCTION.md](docs/PRODUCTION.md)**.
+
+**Production-ready, lab-simple.** One [`targets.yml`](targets.yml) inventory drives every SQL Server connection; a hardened Compose file (no-new-privileges, all capabilities dropped, resource limits, healthchecks on every container, 30-day / 10 GB retention); an optional [production overlay](docs/PRODUCTION.md) with Caddy HTTPS + authentication, Docker secrets and CA-validated SQL Server TLS; Windows and Linux **Host OS** metrics; and an alert history that survives restarts, with ready-made Slack, Teams, PagerDuty and e-mail routing.
 
 Built and tested against a Hyper-V SQL Server 2025 lab: **sql1** and **sql2** in Always On availability group `AG_Lab`.
 
@@ -18,7 +21,7 @@ Built and tested against a Hyper-V SQL Server 2025 lab: **sql1** and **sql2** in
 
 ## Dashboard tabs
 
-Every dashboard has the same top tab bar: **Overview · Live Activity · Query Store · Index & Stats · Storage · Always On · Ops & Deadlocks · Security · Alerts · Plan Visualizer · Failovers**.
+Every dashboard has the same top tab bar: **Overview · Live Activity · Query Store · Index & Stats · Storage · Always On · Ops & Deadlocks · Security · Host OS · Alerts · Plan Visualizer · Failovers**.
 
 | Tab | What it answers | Screenshot |
 | --- | --- | --- |
@@ -30,6 +33,7 @@ Every dashboard has the same top tab bar: **Overview · Live Activity · Query S
 | **Always On** | **AG Failover Status** and **Last AG Failover** KPIs (click through to acknowledge), replica roles and topology, sync state and health, failover readiness, **estimated RTO** (`redo_queue / redo_rate`) and **RPO** (`last_commit_time` lag), send / redo queues and rates | [06-always-on](docs/screenshots/06-always-on.png) |
 | **Ops & Deadlocks** | Agent job failures, backup freshness, deadlocks (with the Deadlock Analyzer), live blocking cycles before a victim is killed, failed logins and critical errors from Extended Events, memory clerks, config drift, suspect pages | [07-ops-deadlocks](docs/screenshots/07-ops-deadlocks.png) |
 | **Security** | `sysadmin` / `securityadmin` membership plus a trend line (drift), SQL logins with `CHECK_POLICY` / `CHECK_EXPIRATION` OFF, orphaned users, and failed-login spikes per 5 minutes | [08-security](docs/screenshots/08-security.png) |
+| **Host OS** | CPU, physical memory, disk free %, disk latency / busy / queue, network and uptime for each SQL Server host, from **windows_exporter** (Windows) or **node_exporter** (Linux). Shows how to enable it until a host exporter is configured in `targets.yml` ([Host OS metrics](docs/PRODUCTION.md#host-os-metrics)) | |
 | **Alerts** | The provisioned Grafana alert rules | [09-alert-rules](docs/screenshots/09-alert-rules.png) |
 | **Plan Visualizer** | plan-bridge on port 8080: plan_visualizer_v4.html, with a plan pre-loaded when opened from a dashboard | [10-live-plan](docs/screenshots/10-live-plan.png) |
 | **Failovers** | plan-bridge's [Always On failover tracker](#always-on-failover-tracking) at `/ag-failovers`: current primary, whether a failover happened and how long ago, the **Acknowledge Failover** form, and the full failover and acknowledgement history | |
@@ -53,29 +57,38 @@ Every dashboard has the same top tab bar: **Overview · Live Activity · Query S
        ├──────────────> sql_exporter:9399 <── scrape ── Prometheus:9090 <── PromQL ──┐
  sql2 ─┘                 (6 collectors)                 (30-day TSDB)                 │
    │                                                                                  │
-   ├── direct SQL (Query Store, live DMVs, XE) ──────────────────────> Grafana:3000 ──┤ 8 dashboards
+   ├── direct SQL (Query Store, live DMVs, XE) ──────────────────────> Grafana:3000 ──┤ 9 dashboards
    │                                                                  11 alert rules │
    ├── Query Store plan XML ──┐                                                      │
    ├── live plans (DMVs) ─────┼──> plan-bridge:8080 ──> plan_visualizer_v4.html <────┘ one-click links
    ├── system_health XE ──────┤        │  /plan  /live-plan  /deadlock
    └── AlwaysOn_health XE ────┘        ├─ /ag-failovers (acknowledge)  /metrics ──> scraped by Prometheus
-       + live AG roles                 └─ /alerts  <── Grafana alert webhook (default contact point)
+       + live AG roles                 └─ /alerts  <── Grafana alert webhook (history kept in alerts.json)
+
+ windows_exporter / node_exporter (optional) <── host_os job (file_sd from targets.yml) ── Prometheus
+ targets.yml ── tools/render_targets.py ──> sql_exporter.yml, Grafana mssql datasources, host_exporters.yml
 ```
 
 | Component | Image (pinned) | Default port | Role |
 | --- | --- | --- | --- |
 | sql_exporter | `burningalchemist/sql_exporter:0.25.1` | 9399 | Runs the DMV queries against sql1 and sql2 and exposes Prometheus metrics |
-| Prometheus | `prom/prometheus:v3.17.0` | 9090 | Scrapes sql_exporter and plan-bridge every 15 s and keeps 30 days |
+| Prometheus | `prom/prometheus:v3.17.0` | 9090 | Scrapes sql_exporter and plan-bridge every 15 s (and host exporters every 30 s); keeps 30 days, capped at 10 GB |
 | Grafana | `grafana/grafana-oss:13.0.2` | 3000 | Dashboards, datasources and alerting, all provisioned from files |
+| Caddy (production overlay only) | `caddy:2.11.9-alpine` | 443 / 80 | HTTPS + authentication in front of Grafana and plan-bridge ([docs/PRODUCTION.md](docs/PRODUCTION.md)) |
 | plan-bridge | built from `plan-bridge/` (`python:3.12.16-slim` + pymssql 2.6.0) | 8080 | Plan Visualizer, Query Store and live plans, Deadlock Analyzer, alert webhook receiver, Always On failover tracker. **No built-in login**: local-only by default |
 
 ## Layout
 
 ```
-docker-compose.yml                     pinned images; docker compose up -d --build
+docker-compose.yml                     pinned images, hardened; docker compose up -d --build
+docker-compose.prod.yml                production overlay: Caddy HTTPS + auth, Docker secrets, CA certs, no direct ports
+targets.yml                            the SQL Server inventory (single source of truth)
+caddy/Caddyfile                        reverse proxy for the production overlay (basic_auth or SSO forward_auth)
+secrets/, certs/                       Docker secrets and CA / site certificates (contents git-ignored)
+docs/PRODUCTION.md                     production guide: TLS, auth, secrets, scaling, host metrics, alert routing, backups
 .env.example                           copy to .env (git-ignored)
 scripts/create-monitoring-login.sql    least-privilege login, re-runnable, plus the dba_observability_audit XE session
-sql_exporter/sql_exporter.yml          jobs mode, one target per SQL Server
+sql_exporter/sql_exporter.yml          jobs mode, one target per SQL Server (generated from targets.yml)
 sql_exporter/collectors/
   sqlserver_core.collector.yml         waits, perf counters, file I/O, AG queues
   sqlserver_storage.collector.yml      volumes, file sizes, VLFs, log reuse wait, TempDB
@@ -83,14 +96,19 @@ sql_exporter/collectors/
   sqlserver_ag.collector.yml           AG roles, sync state, failover readiness, RTO / RPO, send / redo rates
   sqlserver_security.collector.yml     sysadmin / securityadmin members, login policy, uptime
   sqlserver_activity.collector.yml     active requests, workspace memory grants, TempDB task space, live deadlock cycles
-prometheus/prometheus.yml
-grafana/provisioning/datasources/      Prometheus + "SQL Server - sql1" / "SQL Server - sql2"
+prometheus/prometheus.yml              scrape jobs: sql_exporter, plan_bridge, host_os (file_sd)
+prometheus/targets/host_exporters.yml  windows_exporter / node_exporter targets (generated from targets.yml)
+grafana/provisioning/datasources/      Prometheus + one "SQL Server - <name>" per target (mssql.yml is generated)
 grafana/provisioning/dashboards/
-grafana/provisioning/alerting/         alert-rules.yml, contact-points.yml, notification-policies.yml
-grafana/dashboards/                    8 dashboards (JSON)
+grafana/provisioning/alerting/         alert-rules.yml, contact-points.yml, notification-policies.yml,
+                                       contact-points.prod.yml.example (Slack, Teams, PagerDuty, e-mail)
+grafana/docker-entrypoint.sh           production: exports *_FILE Docker secrets for provisioning
+grafana/dashboards/                    9 dashboards (JSON), including host-os-metrics.json
 plan-bridge/app.py                     /plan, /live-plan, /deadlock, /alerts, /ag-failovers, /metrics
+plan-bridge/targets_config.py          targets.yml loader and validator (standard library only)
 plan-bridge/test_app.py                route and unit tests (no SQL Server needed)
 plan-bridge/static/plan_visualizer_v4.html   from rafinnerty/dbaStuff, served unmodified
+tools/render_targets.py                regenerates the per-server files from targets.yml (--check in CI)
 tools/ci/validate_repo.py              static checks used by CI
 tools/verify_live.py                   end-to-end live verification (runs inside plan-bridge)
 tools/capture-screenshots.ps1          regenerates docs/screenshots with headless Edge
@@ -111,7 +129,36 @@ tools/capture-screenshots.ps1          regenerates docs/screenshots with headles
    docker compose up -d --build
    docker compose ps
    ```
-5. **Open it**: Grafana at http://localhost:3000 (folder **SQL Server**), Prometheus at http://localhost:9090/targets, raw metrics at http://localhost:9399/metrics, plan-bridge at http://localhost:8080/health.
+5. **Open it**: Grafana at http://localhost:3000 (folder **SQL Server**), Prometheus at http://localhost:9090/targets, raw metrics at http://localhost:9399/metrics, plan-bridge at http://localhost:8080/health. `docker compose ps` shows every container as `(healthy)`.
+
+### Adding SQL Servers: targets.yml
+
+[`targets.yml`](targets.yml) is the single list of monitored servers: name, host, port (default 1433), `encrypt`, `trust_server_certificate` (`true` for lab self-signed certificates, `false` plus a CA bundle in production) and an optional `host_exporter`. After editing it:
+
+```powershell
+python tools/render_targets.py          # or, with no Python installed:
+docker run --rm -v "${PWD}:/repo" -w /repo python:3.12.16-slim python tools/render_targets.py
+docker compose up -d --force-recreate
+```
+
+It regenerates `sql_exporter/sql_exporter.yml`, the Grafana mssql datasources and `prometheus/targets/host_exporters.yml`; plan-bridge reads `targets.yml` itself (mounted read-only). CI fails if the generated files drift from `targets.yml`.
+
+### Host OS metrics
+
+The **Host OS** tab needs **windows_exporter** (Windows, port 9182) or **node_exporter** (Linux, port 9100) on each SQL Server host. Install it, set `host_exporter:` `enabled: true` for that server in `targets.yml` and run `render_targets.py`; Prometheus picks the target up within a minute. Install snippets are in [docs/PRODUCTION.md](docs/PRODUCTION.md#host-os-metrics). Until then the tab explains what to do, and the `host_os` job simply has no targets.
+
+### Container hardening
+
+Every service in `docker-compose.yml` runs with `no-new-privileges`, `cap_drop: [ALL]`, memory and CPU limits (override with `*_MEM_LIMIT` / `*_CPUS` in `.env`), a real healthcheck and rotated logs; Prometheus keeps 30 days or 10 GB, whichever comes first (`PROMETHEUS_RETENTION_TIME` / `PROMETHEUS_RETENTION_SIZE`).
+
+### Production
+
+For a team or a real estate, use the overlay: **[docs/PRODUCTION.md](docs/PRODUCTION.md)** covers Caddy HTTPS + authentication (basic_auth or SSO), Docker secrets (`secrets/`, git-ignored), strict CA-validated SQL Server TLS, scaling `targets.yml`, gMSA / Kerberos notes, alert routing to Slack / Teams / PagerDuty / e-mail, and backing up the three volumes.
+
+```powershell
+docker compose -f docker-compose.yml -f docker-compose.prod.yml config -q
+docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+```
 
 After changing collectors or provisioning files, run `docker compose restart sql_exporter grafana`. Both read their config at startup, and dashboards reload by themselves every 30 s.
 
@@ -139,7 +186,7 @@ Then run `docker compose up -d` to apply the change and open Grafana at http://l
 > [!WARNING]
 > **Keep `BIND_HOST=127.0.0.1` unless you have a specific reason to change it.** It makes the services reachable only from the machine running Docker. plan-bridge has **no built-in authentication**: anyone who can reach it can read SQL queries, execution plans and deadlock details, and can acknowledge Always On failovers (which clears the failover alert). Setting `BIND_HOST=0.0.0.0` publishes all four services on every network interface. To share the stack with a team, keep the services on localhost or a private Docker network and publish them only through an authenticating reverse proxy (for example an SSO / OAuth2 proxy with TLS).
 
-Grafana dashboard data links, the Plan Visualizer and Failovers tabs, and the failover alert's annotation point to plan-bridge at `http://localhost:8080` by default. If you change `PLAN_BRIDGE_PORT`, or open Grafana from another machine, update the `http://localhost:8080` links in `grafana/dashboards/*.json` and `grafana/provisioning/alerting/alert-rules.yml` yourself to match. Prometheus and Grafana reach plan-bridge inside Docker at `plan-bridge:8080`, which never changes.
+Grafana dashboard data links, the Plan Visualizer and Failovers tabs, and the failover alert's annotation point to plan-bridge at `http://localhost:8080` by default. If you change `PLAN_BRIDGE_PORT`, or open Grafana from another machine, set `public_urls.plan_bridge` in `targets.yml` and run `tools/render_targets.py`, which rewrites the dashboard links (update the annotation in `grafana/provisioning/alerting/alert-rules.yml` yourself). Prometheus and Grafana reach plan-bridge inside Docker at `plan-bridge:8080`, which never changes.
 
 ## Alerting
 
@@ -159,7 +206,7 @@ Grafana Unified Alerting is provisioned from `grafana/provisioning/alerting/` an
 | Long blocking | a request blocked > 60 s for 2 m | warning |
 | Sysadmin / securityadmin membership drift | membership count changed in the last hour | critical |
 
-**Contact points.** The default contact point is a webhook to plan-bridge (`http://plan-bridge:8080/alerts/webhook`), so notifications work end to end with no external service. Open http://localhost:8080/alerts to see what Grafana sent. `contact-points.yml` also has commented, ready-to-enable examples for **Slack**, **Microsoft Teams** and **Email**. Put the webhook URL or SMTP settings in `.env`, uncomment the block, and point `notification-policies.yml` at it. Critical alerts repeat hourly; everything else repeats every 4 hours.
+**Contact points.** The default contact point is a webhook to plan-bridge (`http://plan-bridge:8080/alerts/webhook`), so notifications work end to end with no external service. Open http://localhost:8080/alerts to see what Grafana sent. The last 200 notifications are saved to `alerts.json` on the `plan_bridge_data` volume (atomic writes), so the history **survives restarts and rebuilds**. `contact-points.yml` also has commented, ready-to-enable examples for **Slack**, **Microsoft Teams** and **Email**. Put the webhook URL or SMTP settings in `.env`, uncomment the block, and point `notification-policies.yml` at it. For production, [`contact-points.prod.yml.example`](grafana/provisioning/alerting/contact-points.prod.yml.example) adds **PagerDuty** and reads every webhook URL / key from a Docker secret (`$__file{...}`); see [Alert routing](docs/PRODUCTION.md#alert-routing). Critical alerts repeat hourly; everything else repeats every 4 hours.
 
 Provisioned rules are read-only in the UI. To change a threshold, edit `alert-rules.yml` and run `docker compose restart grafana`. Note that rule templates use `.Labels` / `.Values` rather than `$labels`, because Grafana expands `$VARIABLES` from the environment inside provisioning files.
 
@@ -208,13 +255,13 @@ Acknowledging is local-only, like the rest of plan-bridge (see the security note
 | `GET /live-plan?target=sql1&session_id=<spid>[&plan_handle=0x…]` | The plan of a **running** request. It uses the in-flight actual plan from `sys.dm_exec_query_statistics_xml` (lightweight profiling, on by default since 2019) and falls back to the cached plan |
 | `GET /live-plan?target=sql1&plan_handle=0x…` | The cached plan for a plan handle (`sys.dm_exec_query_plan`, falling back to `dm_exec_text_query_plan`) |
 | `GET /deadlock?target=sql1[&ts=…]` | Deadlock Analyzer for a `system_health` deadlock graph, plus a `.xdl` download. Reads the in-memory `ring_buffer` target and `system_health*.xel`, deduplicated, so a new deadlock is available before the file target flushes |
-| `POST /alerts/webhook`, `GET /alerts` | The Grafana alert webhook receiver and the last 200 notifications |
+| `POST /alerts/webhook`, `GET /alerts` | The Grafana alert webhook receiver and the last 200 notifications (persisted in `alerts.json`) |
 | `GET /ag-failovers` | Always On failover tracker: current primary, failover status and how long ago, **Acknowledge Failover** form, full history |
 | `POST /ag-failovers/ack` | Acknowledge a failover. Takes `ag_name`, `failover_ts` and optional `ack_by`, `note`, as a form or JSON. Returns `303` back to the page, or JSON with `Accept: application/json`. Cross-site posts are refused |
 | `GET /metrics` | Prometheus metrics for failover tracking (see above) |
 | `GET /health` | JSON status |
 
-The visualizer file is never modified. plan-bridge appends a small bootstrap that calls the visualizer's own `loadFile()` entry point. Inputs are validated (allow-listed targets, numeric IDs, hex plan handles) and every query uses bound parameters.
+The visualizer file is never modified. plan-bridge appends a small bootstrap that calls the visualizer's own `loadFile()` entry point. Inputs are validated (targets allow-listed from `targets.yml`, numeric IDs, hex plan handles) and every query uses bound parameters. Behind the production reverse proxy, plan-bridge is served under `/bridge/` and prefixes its own links and redirects accordingly (`public_urls.plan_bridge` in `targets.yml`, or `PLAN_BRIDGE_BASE_URL` / `PLAN_BRIDGE_ROOT_PATH`).
 
 ## Permissions (least privilege)
 
@@ -231,12 +278,18 @@ The visualizer file is never modified. plan-bridge appends a small bootstrap tha
 
 sql_exporter does **not** expand `${VAR}` in `sql_exporter.yml`, so the committed config holds the placeholder `__SQL_EXPORTER_PASSWORD__`. At startup, `docker-entrypoint.sh` percent-encodes `SQL_EXPORTER_PASSWORD` from `.env` and writes a runtime copy to `/tmp`. Grafana expands `${SQL_EXPORTER_PASSWORD}` in the datasource provisioning, and plan-bridge reads it from the environment. `.env` is git-ignored and never committed.
 
+In production, use **Docker secrets** instead: every service accepts `SQL_EXPORTER_PASSWORD_FILE` (the file wins; trailing newlines, CRLF and a BOM are stripped), Grafana's admin password comes from `GF_SECURITY_ADMIN_PASSWORD__FILE`, and `docker-compose.prod.yml` wires both from `secrets/` (git-ignored). See [secrets/README.md](secrets/README.md).
+
 ## Verification and CI
 
 **CI** (`.github/workflows/ci.yml`, on every push and PR) runs:
 
-- `sql_exporter --config.check` on `sql_exporter.yml` + all collectors, using the pinned image
-- `promtool check config prometheus/prometheus.yml`, using the pinned image
+- `tools/render_targets.py --check`: the generated files match `targets.yml`
+- pulls every pinned image from both Compose files (including Caddy)
+- `sql_exporter --config.check` on `sql_exporter.yml` + all collectors, using the pinned image, plus the entrypoint with a `SQL_EXPORTER_PASSWORD_FILE` secret
+- the Grafana entrypoint wrapper exporting `SQL_EXPORTER_PASSWORD` from its secret file
+- `promtool check config prometheus/prometheus.yml` (including the `host_os` file_sd targets), using the pinned image
+- `caddy validate` on `caddy/Caddyfile`
 - `tools/ci/validate_repo.py`, which checks:
   - dashboard JSON is valid, UIDs are unique, and every dashboard has panels and queries
   - the top tab bar is identical on every dashboard, and every tab resolves to a dashboard
@@ -244,8 +297,9 @@ sql_exporter does **not** expand `${VAR}` in `sql_exporter.yml`, so the committe
   - the failover tracking wiring: the `plan_bridge` scrape job, the `plan_bridge_data` volume, the alert rule, both KPI panels, the **Failovers** tab, and this README's security note
   - alerting YAML: unique rule UIDs, conditions and refIds, severities, contact points and receivers, and no unescaped `$`
   - collector YAML and Docker Compose image pinning
-- `docker compose config`
-- Python syntax checks, plus plan-bridge route and unit tests (`plan-bridge/test_app.py`)
+  - container hardening (no-new-privileges, `cap_drop: ALL`, limits, healthchecks, retention), the production overlay (Caddy, secrets, no direct ports), the `host_os` job and Host OS dashboard, and **no overlapping panels** on any dashboard
+- `docker compose config` for the lab default **and** `-f docker-compose.yml -f docker-compose.prod.yml`
+- Python syntax checks, plus plan-bridge route and unit tests (`plan-bridge/test_app.py`), covering `targets.yml` loading, `*_FILE` secrets, persistent alerts, reverse-proxy links and `render_targets.py`
 
 **Live verification against the lab** runs inside plan-bridge, so nothing is installed on the host:
 
@@ -273,7 +327,7 @@ It runs every dashboard query through Grafana's `/api/ds/query` on sql1 and sql2
 - **Richard Armstrong-Finnerty** ([rafinnerty](https://github.com/rafinnerty))
 - **Grok Bot**
 
-Richard Armstrong-Finnerty and Grok Bot built this entire stack together. That includes the architecture, the sql_exporter collectors and monitoring permissions, the Grafana dashboards and alerts, plan-bridge, the Deadlock Analyzer and the acknowledgeable Always On failover tracking, live testing against sql1 and sql2 in the Hyper-V lab, and the CI checks. Richard's monitoring requirements and lab testing drove the work, and we designed, wrote, fixed and tested the stack together along the way.
+Richard Armstrong-Finnerty and Grok Bot built this entire stack together. That includes the architecture, the sql_exporter collectors and monitoring permissions, the Grafana dashboards and alerts, plan-bridge, the Deadlock Analyzer and the acknowledgeable Always On failover tracking, the production hardening (targets.yml inventory, Caddy HTTPS + auth, Docker secrets, strict TLS, Host OS metrics, persistent alert history), live testing against sql1 and sql2 in the Hyper-V lab, and the CI checks. Richard's monitoring requirements and lab testing drove the work, and we designed, wrote, fixed and tested the stack together along the way.
 
 The plan visualizer itself, `plan_visualizer_v4.html`, comes from Richard's earlier [dbaStuff](https://github.com/rafinnerty/dbaStuff) project.
 

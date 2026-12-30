@@ -13,10 +13,11 @@ WORKDIR /app
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY app.py ./
+COPY app.py targets_config.py ./
 COPY static/ ./static/
 
-# /data holds failovers.json (Always On failover events and acknowledgements). It is the
+# /data holds failovers.json (Always On failover events and acknowledgements) and alerts.json
+# (Grafana alert notification history). It is the
 # mount point of the plan_bridge_data named volume; Docker copies this ownership into a
 # new, empty volume, so the non-root user can write to it.
 RUN useradd --system --no-create-home --uid 10001 planbridge \

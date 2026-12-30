@@ -5,7 +5,11 @@ Checks Grafana dashboards, the top navigation bar, Grafana alerting provisioning
 datasource provisioning, sql_exporter collectors, Docker Compose image pinning,
 and that every mssql_* metric used by a dashboard or alert rule is actually
 produced by a collector or by plan-bridge (AG_METRICS in plan-bridge/app.py), plus
-the Always On failover tracking wiring. Exit code 1 on any failure.
+the Always On failover tracking wiring. Also checks the production hardening:
+container hardening and healthchecks in docker-compose.yml, the docker-compose.prod.yml
+overlay (Caddy, Docker secrets, no direct ports), targets.yml in sync with the generated
+files (tools/render_targets.py --check), the host_os job and Host OS dashboard, and that
+no dashboard panels overlap. Exit code 1 on any failure.
 
     pip install pyyaml && python tools/ci/validate_repo.py
 """
@@ -360,6 +364,157 @@ def check_compose() -> None:
                 err(f"{rel(path)}: datasource without uid/type")
 
 
+# ------------------------------------------------------------------ production hardening
+class ComposeLoader(yaml.SafeLoader):
+    """SafeLoader that understands the Compose merge tags !reset and !override."""
+
+
+def _compose_tag(loader, node):
+    if isinstance(node, yaml.SequenceNode):
+        return loader.construct_sequence(node, deep=True)
+    if isinstance(node, yaml.MappingNode):
+        return loader.construct_mapping(node, deep=True)
+    return loader.construct_scalar(node)
+
+
+ComposeLoader.add_constructor("!reset", _compose_tag)
+ComposeLoader.add_constructor("!override", _compose_tag)
+
+
+def load_compose(name: str):
+    with open(os.path.join(ROOT, name), encoding="utf-8") as fh:
+        return yaml.load(fh, Loader=ComposeLoader)  # noqa: S506 - SafeLoader subclass
+
+
+def _pinned(image: str) -> bool:
+    return bool(image) and ":" in image and not image.endswith(":latest")
+
+
+CORE_SERVICES = ("sql_exporter", "prometheus", "grafana", "plan-bridge")
+
+
+def check_hardening() -> None:
+    base = load_compose("docker-compose.yml")
+    services = base.get("services") or {}
+    for name in CORE_SERVICES:
+        svc = services.get(name)
+        if svc is None:
+            err(f"docker-compose.yml: service {name} is missing")
+            continue
+        if "no-new-privileges:true" not in (svc.get("security_opt") or []):
+            err(f"docker-compose.yml: {name} lacks security_opt no-new-privileges:true")
+        if "ALL" not in (svc.get("cap_drop") or []):
+            err(f"docker-compose.yml: {name} does not cap_drop ALL")
+        if not svc.get("mem_limit") or not svc.get("cpus"):
+            err(f"docker-compose.yml: {name} needs mem_limit and cpus")
+        test = (svc.get("healthcheck") or {}).get("test")
+        if not test or test == ["NONE"]:
+            err(f"docker-compose.yml: {name} has no healthcheck")
+        for port in svc.get("ports") or []:
+            if not str(port).startswith("${BIND_HOST:-127.0.0.1}:"):
+                err(f"docker-compose.yml: {name} publishes {port} without the BIND_HOST (127.0.0.1) default")
+    cmd = " ".join((services.get("prometheus") or {}).get("command") or [])
+    for flag in ("--storage.tsdb.retention.time=", "--storage.tsdb.retention.size="):
+        if flag not in cmd:
+            err(f"docker-compose.yml: prometheus command lacks {flag}")
+    pb_vols = (services.get("plan-bridge") or {}).get("volumes") or []
+    if "./targets.yml:/app/targets.yml:ro" not in pb_vols:
+        err("docker-compose.yml: plan-bridge must mount ./targets.yml:/app/targets.yml:ro")
+    if "./prometheus/targets:/etc/prometheus/targets:ro" not in ((services.get("prometheus") or {}).get("volumes") or []):
+        err("docker-compose.yml: prometheus must mount ./prometheus/targets read-only")
+
+    prod = load_compose("docker-compose.prod.yml")
+    psvc = prod.get("services") or {}
+    for name, svc in psvc.items():
+        if name not in services and not _pinned(svc.get("image", "")):
+            err(f"docker-compose.prod.yml: service {name} image is not pinned: {svc.get('image')!r}")
+    caddy = psvc.get("caddy")
+    if not caddy:
+        err("docker-compose.prod.yml: caddy service missing")
+    else:
+        if not str(caddy.get("image", "")).startswith("caddy:"):
+            err("docker-compose.prod.yml: caddy must use the official caddy image")
+        if "ALL" not in (caddy.get("cap_drop") or []) or "no-new-privileges:true" not in (caddy.get("security_opt") or []):
+            err("docker-compose.prod.yml: caddy must drop all capabilities and set no-new-privileges")
+        if not (caddy.get("healthcheck") or {}).get("test"):
+            err("docker-compose.prod.yml: caddy has no healthcheck")
+    for name in ("sql_exporter", "grafana", "plan-bridge"):
+        if (psvc.get(name) or {}).get("ports") != []:
+            err(f"docker-compose.prod.yml: {name} must not publish host ports (ports: !reset [])")
+    for port in (psvc.get("prometheus") or {}).get("ports") or []:
+        if not str(port).startswith("127.0.0.1:"):
+            err(f"docker-compose.prod.yml: prometheus port {port} must bind 127.0.0.1 only")
+    secrets = prod.get("secrets") or {}
+    for sname, sdef in secrets.items():
+        if not str((sdef or {}).get("file", "")).startswith("./secrets/"):
+            err(f"docker-compose.prod.yml: secret {sname} must come from ./secrets/")
+    for name, svc in psvc.items():
+        for s in svc.get("secrets") or []:
+            if (s if isinstance(s, str) else s.get("source")) not in secrets:
+                err(f"docker-compose.prod.yml: {name} uses undefined secret {s}")
+    for name in ("sql_exporter", "grafana", "plan-bridge"):
+        env = (psvc.get(name) or {}).get("environment") or {}
+        if env.get("SQL_EXPORTER_PASSWORD_FILE") != "/run/secrets/sql_exporter_password":
+            err(f"docker-compose.prod.yml: {name} must read SQL_EXPORTER_PASSWORD_FILE from the Docker secret")
+    with open(os.path.join(ROOT, ".gitignore"), encoding="utf-8") as fh:
+        ignore = fh.read().split()
+    for pattern in (".env", "secrets/*", "certs/*"):
+        if pattern not in ignore:
+            err(f".gitignore must contain {pattern}")
+    with open(os.path.join(ROOT, "caddy", "Caddyfile"), encoding="utf-8") as fh:
+        caddyfile = fh.read()
+    for needle in ("basic_auth", "reverse_proxy plan-bridge:8080", "reverse_proxy grafana:3000", "handle_path /bridge/*"):
+        if needle not in caddyfile:
+            err(f"caddy/Caddyfile: missing {needle!r}")
+
+
+def check_targets_and_host_os() -> None:
+    import subprocess
+    res = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "render_targets.py"), "--check"],
+                         capture_output=True, text=True)
+    if res.returncode != 0:
+        err("tools/render_targets.py --check failed: " + (res.stderr or res.stdout).strip().replace("\n", " "))
+    prom = load_yaml(os.path.join(ROOT, "prometheus", "prometheus.yml"))
+    jobs = {j.get("job_name"): j for j in prom.get("scrape_configs") or []}
+    host = jobs.get("host_os")
+    files = [f for sd in (host or {}).get("file_sd_configs") or [] for f in sd.get("files") or []]
+    if "/etc/prometheus/targets/host_exporters.yml" not in files:
+        err("prometheus/prometheus.yml: host_os job must use file_sd /etc/prometheus/targets/host_exporters.yml")
+    sd = load_yaml(os.path.join(ROOT, "prometheus", "targets", "host_exporters.yml"))
+    if not isinstance(sd, list) or any(not isinstance(g, dict) or not g.get("targets") for g in sd):
+        err("prometheus/targets/host_exporters.yml: must be a list of {targets, labels} groups ([] when none)")
+    path = os.path.join(ROOT, "grafana", "dashboards", "host-os-metrics.json")
+    if not os.path.isfile(path):
+        err("grafana/dashboards/host-os-metrics.json is missing")
+        return
+    with open(path, encoding="utf-8") as fh:
+        text = fh.read()
+    for metric in ("windows_cpu_time_total", "node_cpu_seconds_total", "windows_os_physical_memory_free_bytes",
+                   "node_memory_MemAvailable_bytes", "windows_logical_disk_free_bytes", "node_filesystem_avail_bytes",
+                   "windows_logical_disk_read_seconds_total", "node_disk_io_time_seconds_total",
+                   "windows_net_bytes_total", "node_network_receive_bytes_total", "targets.yml"):
+        if metric not in text:
+            err(f"host-os-metrics.json: does not use {metric}")
+
+
+def check_panel_layout() -> None:
+    """No two panels overlap and every panel fits the 24-column grid."""
+    for path in sorted(glob.glob(os.path.join(ROOT, "grafana", "dashboards", "*.json"))):
+        with open(path, encoding="utf-8") as fh:
+            d = json.load(fh)
+        boxes = []
+        for p in iter_panels(d.get("panels")):
+            g = p.get("gridPos") or {}
+            x, y, w, h = (g.get(k) for k in ("x", "y", "w", "h"))
+            if None in (x, y, w, h) or x < 0 or y < 0 or w <= 0 or h <= 0 or x + w > 24:
+                err(f"{rel(path)}: panel '{p.get('title')}' has an invalid gridPos {g}")
+                continue
+            for (bx, by, bw, bh, bt) in boxes:
+                if x < bx + bw and bx < x + w and y < by + bh and by < y + h:
+                    err(f"{rel(path)}: panel '{p.get('title')}' overlaps '{bt}'")
+            boxes.append((x, y, w, h, p.get("title")))
+
+
 def main() -> int:
     collector_metrics = check_collectors()
     bridge_metrics = plan_bridge_metrics()
@@ -369,13 +524,17 @@ def main() -> int:
     check_deadlock_visibility(metrics)
     check_failover_tracking(collector_metrics, bridge_metrics)
     check_compose()
+    check_hardening()
+    check_targets_and_host_os()
+    check_panel_layout()
     if ERRORS:
         print(f"{len(ERRORS)} problem(s):")
         for e in ERRORS:
             print("  - " + e)
         return 1
     print(f"OK: {len(metrics)} metrics, "
-          f"{len(glob.glob(os.path.join(ROOT, 'grafana', 'dashboards', '*.json')))} dashboards, alerting and compose valid")
+          f"{len(glob.glob(os.path.join(ROOT, 'grafana', 'dashboards', '*.json')))} dashboards, alerting, "
+          "compose (base + prod overlay), hardening, targets.yml and panel layout valid")
     return 0
 
 

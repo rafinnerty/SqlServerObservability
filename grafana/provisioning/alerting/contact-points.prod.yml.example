@@ -1,0 +1,71 @@
+# Production alert routing for Grafana (Slack, Microsoft Teams, PagerDuty, e-mail).
+#
+# Grafana only loads *.yml / *.yaml files, so this .example file is inert until you enable it:
+#   1. Copy the receivers you need into contact-points.yml (or rename this file to
+#      contact-points.prod.yml and delete what you do not use).
+#   2. Put each secret in a Docker secret file under ./secrets (gitignored) and add it to the
+#      grafana service's secrets in docker-compose.prod.yml, e.g.
+#         secrets:
+#           slack_webhook_url:
+#             file: ./secrets/slack_webhook_url.txt
+#      Grafana reads $__file{/run/secrets/<name>} natively in provisioning files. (Or use plain
+#      environment variables from .env with $__env{NAME}.)
+#   3. Point the receiver in notification-policies.yml at the new contact point (or add a
+#      route with object_matchers, e.g. severity = critical -> pagerduty-dba).
+#   4. docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d grafana
+#
+# Keep sql-observability-default (plan-bridge's webhook) as well if you want the persistent
+# history at /alerts: a policy route can "continue: true" to notify several contact points.
+apiVersion: 1
+
+contactPoints:
+  # ---- Slack (incoming webhook) ---------------------------------------------------
+  - orgId: 1
+    name: slack-dba
+    receivers:
+      - uid: sqlobs-slack
+        type: slack
+        settings:
+          url: $__file{/run/secrets/slack_webhook_url}
+          recipient: "#dba-alerts"
+          title: '{{ template "default.title" . }}'
+          text: '{{ template "default.message" . }}'
+
+  # ---- Microsoft Teams (Workflows / Power Automate webhook) -----------------------
+  - orgId: 1
+    name: teams-dba
+    receivers:
+      - uid: sqlobs-teams
+        type: teams
+        settings:
+          url: $__file{/run/secrets/teams_webhook_url}
+          title: '{{ template "default.title" . }}'
+
+  # ---- PagerDuty (Events API v2 integration key) -----------------------------------
+  - orgId: 1
+    name: pagerduty-dba
+    receivers:
+      - uid: sqlobs-pagerduty
+        type: pagerduty
+        settings:
+          integrationKey: $__file{/run/secrets/pagerduty_integration_key}
+          severity: critical
+          class: sql-server
+          component: '{{ .CommonLabels.target }}'
+
+  # ---- E-mail (SMTP) ----------------------------------------------------------------
+  # Needs SMTP in the grafana service environment, e.g.
+  #   GF_SMTP_ENABLED: "true"
+  #   GF_SMTP_HOST: smtp.example.com:587
+  #   GF_SMTP_USER: sqlmon@example.com
+  #   GF_SMTP_PASSWORD__FILE: /run/secrets/smtp_password
+  #   GF_SMTP_FROM_ADDRESS: sqlmon@example.com
+  #   GF_SMTP_STARTTLS_POLICY: MandatoryStartTLS
+  - orgId: 1
+    name: email-dba
+    receivers:
+      - uid: sqlobs-email
+        type: email
+        settings:
+          addresses: dba-team@example.com
+          singleEmail: true

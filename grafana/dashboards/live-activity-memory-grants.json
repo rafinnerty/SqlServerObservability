@@ -134,6 +134,18 @@
       "tags": []
     },
     {
+      "title": "Host OS",
+      "type": "link",
+      "url": "/d/host-os-metrics",
+      "icon": "dashboard",
+      "keepTime": true,
+      "includeVars": true,
+      "targetBlank": false,
+      "tooltip": "",
+      "asDropdown": false,
+      "tags": []
+    },
+    {
       "title": "Alerts",
       "type": "link",
       "url": "/alerting/list",

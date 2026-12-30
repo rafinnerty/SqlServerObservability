@@ -1,0 +1,70 @@
+# Caddy reverse proxy for docker-compose.prod.yml: HTTPS + authentication in front of
+# Grafana and plan-bridge. Values in {$VAR} come from the caddy service environment
+# (set them in .env; see docs/PRODUCTION.md).
+#
+#   https://{$CADDY_SITE_ADDRESS}/          -> grafana:3000      (Grafana's own login / SSO)
+#   https://{$CADDY_SITE_ADDRESS}/bridge/   -> plan-bridge:8080  (basic_auth below, or SSO)
+#
+# Validate:  docker run --rm -v "$PWD/caddy:/etc/caddy:ro" -e CADDY_SITE_ADDRESS=localhost \
+#            -e CADDY_TLS=internal -e BRIDGE_BASIC_AUTH_USER=dba -e BRIDGE_BASIC_AUTH_HASH='<bcrypt>' \
+#            caddy:2.11.9-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+
+{
+	# The admin API stays on localhost inside the container (used by the healthcheck only).
+	admin localhost:2019
+}
+
+{$CADDY_SITE_ADDRESS:localhost} {
+	# internal | <acme e-mail> | <cert file> <key file>
+	tls {$CADDY_TLS:internal}
+
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "SAMEORIGIN"
+		Referrer-Policy "same-origin"
+		-Server
+	}
+
+	log {
+		output stdout
+		format json
+	}
+
+	redir /bridge /bridge/ 308
+
+	# plan-bridge shows query text, execution plans and deadlock graphs, and can
+	# acknowledge Always On failovers, so it always sits behind authentication.
+	handle_path /bridge/* {
+		basic_auth {
+			{$BRIDGE_BASIC_AUTH_USER} {$BRIDGE_BASIC_AUTH_HASH}
+		}
+
+		# --- Alternative: single sign-on (Entra ID, Okta, Google, ...) via oauth2-proxy ---
+		# Run oauth2-proxy as another service on the monitoring network, remove the
+		# basic_auth block above and uncomment:
+		# forward_auth oauth2-proxy:4180 {
+		# 	uri /oauth2/auth
+		# 	copy_headers X-Auth-Request-User X-Auth-Request-Email
+		# 	@error status 401
+		# 	handle_response @error {
+		# 		redir * /oauth2/sign_in?rd={scheme}://{host}{uri}
+		# 	}
+		# }
+
+		reverse_proxy plan-bridge:8080
+	}
+
+	# oauth2-proxy callback routes (only needed with the forward_auth block above):
+	# handle /oauth2/* {
+	# 	reverse_proxy oauth2-proxy:4180
+	# }
+
+	# Grafana: its own login (GF_SECURITY_ADMIN_PASSWORD__FILE), or configure Grafana's
+	# built-in Entra ID / generic OAuth (GF_AUTH_AZUREAD_*) for SSO.
+	handle {
+		reverse_proxy grafana:3000
+	}
+}

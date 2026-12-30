@@ -27,15 +27,41 @@ jobs:
           python -m pip install --upgrade pip
           pip install pyyaml -r plan-bridge/requirements.txt
 
-      - name: Read pinned image versions from docker-compose.yml
+      - name: targets.yml in sync with generated files (render_targets.py --check)
+        run: python tools/render_targets.py --check
+
+      - name: Read pinned image versions from both Compose files
         id: images
         run: |
           python - <<'EOF' >> "$GITHUB_OUTPUT"
           import yaml
-          svc = yaml.safe_load(open("docker-compose.yml"))["services"]
-          print("sql_exporter=" + svc["sql_exporter"]["image"])
-          print("prometheus=" + svc["prometheus"]["image"])
+
+          class Loader(yaml.SafeLoader):
+              pass
+
+          def tag(loader, node):
+              if isinstance(node, yaml.SequenceNode):
+                  return loader.construct_sequence(node, deep=True)
+              if isinstance(node, yaml.MappingNode):
+                  return loader.construct_mapping(node, deep=True)
+              return loader.construct_scalar(node)
+
+          for t in ("!reset", "!override"):
+              Loader.add_constructor(t, tag)
+          base = yaml.load(open("docker-compose.yml"), Loader=Loader)["services"]
+          prod = yaml.load(open("docker-compose.prod.yml"), Loader=Loader)["services"]
+          print("sql_exporter=" + base["sql_exporter"]["image"])
+          print("prometheus=" + base["prometheus"]["image"])
+          print("grafana=" + base["grafana"]["image"])
+          print("caddy=" + prod["caddy"]["image"])
           EOF
+
+      - name: Pull every pinned image (base + prod overlay)
+        run: |
+          for image in "${{ steps.images.outputs.sql_exporter }}" "${{ steps.images.outputs.prometheus }}" \
+                       "${{ steps.images.outputs.grafana }}" "${{ steps.images.outputs.caddy }}"; do
+            docker pull --quiet "$image"
+          done
 
       - name: sql_exporter --config.check (sql_exporter.yml + collectors)
         run: |
@@ -45,7 +71,35 @@ jobs:
             "${{ steps.images.outputs.sql_exporter }}" \
             --config.file=/etc/sql_exporter/sql_exporter.yml --config.check
 
-      - name: promtool check config
+      - name: sql_exporter entrypoint with SQL_EXPORTER_PASSWORD_FILE (Docker secret)
+        run: |
+          tmp=$(mktemp -d)
+          printf 'ci-only-p@ss:w/rd\r\n' > "$tmp/sql_exporter_password"
+          chmod 0444 "$tmp/sql_exporter_password"
+          docker run --rm \
+            -v "$PWD/sql_exporter:/etc/sql_exporter:ro" \
+            -v "$tmp/sql_exporter_password:/run/secrets/sql_exporter_password:ro" \
+            -e SQL_EXPORTER_PASSWORD_FILE=/run/secrets/sql_exporter_password \
+            --entrypoint /bin/sh \
+            "${{ steps.images.outputs.sql_exporter }}" \
+            -c 'sh /etc/sql_exporter/docker-entrypoint.sh --config.check && grep -q "sql_exporter_mon:ci-only-p%40ss%3Aw%2Frd@10.0.0.11" /tmp/sql_exporter/sql_exporter.yml && echo "secret file rendered OK"'
+          rm -rf "$tmp"
+
+      - name: Grafana entrypoint wrapper exports SQL_EXPORTER_PASSWORD from its secret file
+        run: |
+          tmp=$(mktemp -d)
+          printf 'ci-only-secret\r\n' > "$tmp/pw"
+          chmod 0444 "$tmp/pw"
+          docker run --rm \
+            -v "$PWD/grafana/docker-entrypoint.sh:/etc/sqlobs/grafana-entrypoint.sh:ro" \
+            -v "$tmp/pw:/run/secrets/sql_exporter_password:ro" \
+            -e SQL_EXPORTER_PASSWORD_FILE=/run/secrets/sql_exporter_password \
+            --entrypoint /bin/sh \
+            "${{ steps.images.outputs.grafana }}" \
+            -c 'sed "s|^exec /run.sh.*|test \"\$SQL_EXPORTER_PASSWORD\" = ci-only-secret \&\& echo wrapper OK|" /etc/sqlobs/grafana-entrypoint.sh > /tmp/w.sh && sh /tmp/w.sh'
+          rm -rf "$tmp"
+
+      - name: promtool check config (including host_os file_sd targets)
         run: |
           docker run --rm \
             -v "$PWD/prometheus:/etc/prometheus:ro" \
@@ -53,18 +107,32 @@ jobs:
             "${{ steps.images.outputs.prometheus }}" \
             check config /etc/prometheus/prometheus.yml
 
-      - name: Dashboards, navigation, alerting, collectors and image pinning
+      - name: caddy validate (production reverse proxy)
+        run: |
+          hash=$(docker run --rm "${{ steps.images.outputs.caddy }}" caddy hash-password --plaintext ci-only)
+          docker run --rm \
+            -v "$PWD/caddy:/etc/caddy:ro" \
+            -e CADDY_SITE_ADDRESS=localhost -e CADDY_TLS=internal \
+            -e BRIDGE_BASIC_AUTH_USER=dba -e BRIDGE_BASIC_AUTH_HASH="$hash" \
+            "${{ steps.images.outputs.caddy }}" \
+            caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+
+      - name: Dashboards, navigation, alerting, collectors, hardening and image pinning
         run: python tools/ci/validate_repo.py
 
-      - name: docker compose config
+      - name: docker compose config (lab default and production overlay)
         run: |
           cp .env.example .env
           docker compose config --quiet
-          rm .env
+          mkdir -p secrets
+          printf 'ci-only' > secrets/sql_exporter_password.txt
+          printf 'ci-only' > secrets/grafana_admin_password.txt
+          docker compose -f docker-compose.yml -f docker-compose.prod.yml config --quiet
+          rm -f .env secrets/sql_exporter_password.txt secrets/grafana_admin_password.txt
 
       - name: Python syntax
-        run: python -m py_compile plan-bridge/app.py plan-bridge/test_app.py tools/verify_live.py tools/ci/validate_repo.py
+        run: python -m py_compile plan-bridge/app.py plan-bridge/targets_config.py plan-bridge/test_app.py tools/verify_live.py tools/ci/validate_repo.py tools/render_targets.py
 
-      - name: plan-bridge route and unit tests
+      - name: plan-bridge, targets.yml and render_targets unit tests
         working-directory: plan-bridge
         run: python -m unittest -v test_app.py

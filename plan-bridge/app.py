@@ -43,16 +43,139 @@ from urllib.parse import parse_qs, urlsplit
 
 import pymssql
 
+import targets_config
+
 LOG = logging.getLogger("plan-bridge")
 
-# Only these targets can be queried, and only at these addresses.
-TARGETS = {
-    "sql1": os.environ.get("SQL1_HOST", "10.0.0.11"),
-    "sql2": os.environ.get("SQL2_HOST", "10.0.0.12"),
-}
+APP_DIR = os.path.dirname(os.path.abspath(__file__))
 SQL_PORT = int(os.environ.get("SQL_PORT", "1433"))
-SQL_USER = os.environ.get("SQL_EXPORTER_USER", "sql_exporter_mon")
-SQL_PASSWORD = os.environ.get("SQL_EXPORTER_PASSWORD", "")
+
+
+def read_secret(name: str) -> str:
+    """NAME from the environment, or the contents of the file named by NAME_FILE (Docker
+    secrets, /run/secrets/...). The file wins when both are set; a trailing newline (LF or
+    CRLF) and a UTF-8 BOM are stripped."""
+    path = os.environ.get(name + "_FILE", "").strip()
+    if path:
+        try:
+            with open(path, "r", encoding="utf-8-sig") as fh:
+                return fh.read().rstrip("\r\n")
+        except OSError as exc:
+            LOG.error("cannot read %s_FILE (%s): %s", name, path, exc.strerror or exc)
+            return ""
+    return os.environ.get(name, "")
+
+
+def targets_file() -> str | None:
+    """targets.yml: $TARGETS_FILE, else /app/targets.yml (mounted read-only by
+    docker-compose.yml), else the repository copy when run from a checkout."""
+    explicit = os.environ.get("TARGETS_FILE", "").strip()
+    if explicit:
+        return explicit
+    for candidate in ("/app/targets.yml", os.path.join(APP_DIR, "targets.yml"),
+                      os.path.join(APP_DIR, "..", "targets.yml")):
+        if os.path.isfile(candidate):
+            return os.path.normpath(candidate)
+    return None
+
+
+def load_target_specs() -> tuple[dict, str, dict, str | None]:
+    """Return ({name: spec}, source, public_urls, sql_user) for the servers plan-bridge may query.
+
+    Precedence: PLAN_BRIDGE_TARGETS ("sql1=10.0.0.11:1433,sql2=sql2.raf.com") > targets.yml >
+    the built-in lab defaults (SQL1_HOST / SQL2_HOST, port SQL_PORT). An invalid targets.yml
+    is fatal rather than silently falling back to the lab addresses."""
+    public_urls = {"grafana": "http://localhost:3000", "plan_bridge": "http://localhost:8080"}
+    sql_user = None
+    path = targets_file()
+    if path and os.path.isfile(path):
+        try:
+            inv = targets_config.load_inventory(path)
+        except (OSError, targets_config.TargetsError) as exc:
+            raise RuntimeError(f"invalid targets file {path}: {exc}") from exc
+        specs = {t["name"]: {"host": t["host"], "port": t["port"],
+                             "trust_server_certificate": t["trust_server_certificate"],
+                             "ca_file": t["ca_file"]} for t in inv["targets"]}
+        source, public_urls, sql_user = path, inv["public_urls"], inv["sql_user"]
+    else:
+        if path:
+            LOG.warning("TARGETS_FILE %s not found; using the built-in sql1/sql2 lab targets", path)
+        specs = {
+            "sql1": {"host": os.environ.get("SQL1_HOST", "10.0.0.11"), "port": SQL_PORT,
+                     "trust_server_certificate": True, "ca_file": None},
+            "sql2": {"host": os.environ.get("SQL2_HOST", "10.0.0.12"), "port": SQL_PORT,
+                     "trust_server_certificate": True, "ca_file": None},
+        }
+        source = "built-in defaults"
+    override = os.environ.get("PLAN_BRIDGE_TARGETS", "").strip()
+    if override:
+        specs = {name: {"host": host, "port": port, "trust_server_certificate": True, "ca_file": None}
+                 for name, (host, port) in targets_config.parse_targets_override(override).items()}
+        source = "PLAN_BRIDGE_TARGETS"
+    return specs, source, public_urls, sql_user
+
+
+# Only these targets can be queried, and only at these addresses.
+TARGET_SPECS, TARGETS_SOURCE, PUBLIC_URLS, _INVENTORY_SQL_USER = load_target_specs()
+TARGETS = {name: spec["host"] for name, spec in TARGET_SPECS.items()}
+SQL_USER = os.environ.get("SQL_EXPORTER_USER") or _INVENTORY_SQL_USER or "sql_exporter_mon"
+SQL_PASSWORD = read_secret("SQL_EXPORTER_PASSWORD")
+
+
+def _clean_url(value: str) -> str:
+    return (value or "").strip().rstrip("/")
+
+
+def _root_path(value: str) -> str:
+    value = "/" + (value or "").strip().strip("/")
+    return "" if value == "/" else value
+
+
+# Public URLs used in links on plan-bridge pages. Defaults come from targets.yml public_urls;
+# PLAN_BRIDGE_BASE_URL / GRAFANA_PUBLIC_URL override them, and PLAN_BRIDGE_ROOT_PATH (or
+# ROOT_PATH) sets the path prefix when a reverse proxy serves plan-bridge under a sub-path
+# such as /bridge (otherwise it is taken from the path of PLAN_BRIDGE_BASE_URL).
+LAB_GRAFANA_URL = "http://localhost:3000"
+LAB_BRIDGE_URL = "http://localhost:8080"
+GRAFANA_PUBLIC_URL = _clean_url(os.environ.get("GRAFANA_PUBLIC_URL") or PUBLIC_URLS["grafana"])
+PLAN_BRIDGE_BASE_URL = _clean_url(os.environ.get("PLAN_BRIDGE_BASE_URL") or PUBLIC_URLS["plan_bridge"])
+ROOT_PATH = _root_path(os.environ.get("PLAN_BRIDGE_ROOT_PATH") or os.environ.get("ROOT_PATH")
+                       or urlsplit(PLAN_BRIDGE_BASE_URL).path)
+
+
+def public_html(body: str) -> str:
+    """Rewrite the lab links in a page for the configured public URLs and path prefix."""
+    if GRAFANA_PUBLIC_URL and GRAFANA_PUBLIC_URL != LAB_GRAFANA_URL:
+        body = body.replace(LAB_GRAFANA_URL, GRAFANA_PUBLIC_URL)
+    if PLAN_BRIDGE_BASE_URL and PLAN_BRIDGE_BASE_URL != LAB_BRIDGE_URL:
+        body = body.replace(LAB_BRIDGE_URL, PLAN_BRIDGE_BASE_URL)
+    if ROOT_PATH:
+        for attr in ('href="/', 'action="/', 'src="/'):
+            body = body.replace(attr, attr[:-1] + ROOT_PATH + "/")
+    return body
+
+
+def public_path(path: str) -> str:
+    return ROOT_PATH + path if path.startswith("/") else path
+
+
+FREETDS_CONF = "/tmp/plan-bridge-freetds.conf"
+
+
+def configure_strict_tls() -> str | None:
+    """Strict SQL Server certificate validation for pymssql (FreeTDS): when a target has
+    trust_server_certificate: false, point FreeTDS at the CA bundle via a generated
+    freetds.conf. Returns the CA file in use, or None (TrustServerCertificate behaviour)."""
+    strict = [s for s in TARGET_SPECS.values() if not s.get("trust_server_certificate", True)]
+    if not strict:
+        return None
+    ca_file = strict[0].get("ca_file") or targets_config.DEFAULT_CA_FILE
+    if not os.path.isfile(ca_file):
+        LOG.error("strict TLS requested but CA file %s is missing; connections will fail verification", ca_file)
+    with open(FREETDS_CONF, "w", encoding="utf-8") as fh:
+        fh.write("[global]\n\tca file = " + ca_file + "\n\tcheck certificate hostname = yes\n")
+    os.environ["FREETDSCONF"] = FREETDS_CONF
+    return ca_file
 # Port inside the container. Deliberately not PLAN_BRIDGE_PORT: that .env setting is the
 # published host port, and .env is also loaded into this container.
 LISTEN_PORT = int(os.environ.get("PLAN_BRIDGE_LISTEN_PORT", "8080"))
@@ -78,13 +201,21 @@ def load_visualizer() -> str:
         return fh.read()
 
 
+def target_port(host: str) -> int:
+    for spec in TARGET_SPECS.values():
+        if spec["host"] == host:
+            return int(spec["port"])
+    return SQL_PORT
+
+
 def connect(host: str, database: str = "master"):
     # encryption="require" encrypts the whole connection. The lab uses self-signed
     # certificates; FreeTDS does not check the certificate unless a CA file is
-    # configured, which is the equivalent of TrustServerCertificate=true.
+    # configured (configure_strict_tls, trust_server_certificate: false in targets.yml),
+    # which is the equivalent of TrustServerCertificate=true.
     return pymssql.connect(
         server=host,
-        port=str(SQL_PORT),
+        port=str(target_port(host)),
         user=SQL_USER,
         password=SQL_PASSWORD,
         database=database,
@@ -1070,15 +1201,81 @@ def render_live_plan_page(info: dict) -> str:
 # ---------------------------------------------------------------------------
 # Grafana alerting webhook (the provisioned default contact point)
 #   POST /alerts/webhook   <- Grafana webhook JSON
-#   GET  /alerts           -> the last notifications received (kept in memory)
+#   GET  /alerts           -> the last notifications received, persisted to
+#                             $PLAN_BRIDGE_DATA_DIR/alerts.json so they survive restarts
 # ---------------------------------------------------------------------------
 
+import tempfile
 import threading
 from collections import deque
 
 MAX_WEBHOOK_BYTES = 1_000_000
+ALERT_FILE_NAME = "alerts.json"
 ALERT_LOG: deque = deque(maxlen=200)
 ALERT_LOCK = threading.Lock()
+
+
+def alert_log_path() -> str:
+    return os.path.join(data_dir(), ALERT_FILE_NAME)
+
+
+def _alert_from_json(item) -> dict | None:
+    if not isinstance(item, dict):
+        return None
+    received = _parse_iso(item.get("received"))
+    if received is None:
+        return None
+    labels = item.get("labels") if isinstance(item.get("labels"), dict) else {}
+    return {
+        "received": received,
+        "status": str(item.get("status", "")),
+        "alertname": str(item.get("alertname", "")),
+        "severity": str(item.get("severity", "")),
+        "target": str(item.get("target", "")),
+        "labels": {str(k): str(v) for k, v in labels.items()},
+        "summary": str(item.get("summary", "")),
+        "startsAt": str(item.get("startsAt", "")),
+    }
+
+
+def load_alert_log() -> int:
+    """Reload ALERT_LOG from alerts.json (newest first). Returns the number loaded."""
+    path = alert_log_path()
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            doc = json.load(fh)
+    except FileNotFoundError:
+        return 0
+    except (OSError, ValueError) as exc:
+        LOG.warning("could not read %s (%s); starting with an empty alert history", path, exc)
+        return 0
+    items = doc.get("notifications") if isinstance(doc, dict) else None
+    loaded = [a for a in (_alert_from_json(i) for i in (items or [])[:ALERT_LOG.maxlen]) if a]
+    with ALERT_LOCK:
+        ALERT_LOG.clear()
+        ALERT_LOG.extend(loaded)
+    return len(loaded)
+
+
+def _save_alert_log_locked() -> None:
+    """Write alerts.json atomically (temp file + rename). Caller holds ALERT_LOCK."""
+    directory = data_dir()
+    items = [{**a, "received": _utc_iso(a["received"])} for a in ALERT_LOG]
+    try:
+        os.makedirs(directory, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(prefix=".alerts-", suffix=".json", dir=directory)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                json.dump({"version": 1, "notifications": items}, fh, indent=1, sort_keys=True)
+            os.replace(tmp, alert_log_path())
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
+    except OSError as exc:
+        LOG.warning("could not save %s: %s (alert history kept in memory only)", alert_log_path(), exc)
 
 
 def record_alert_notification(payload: dict) -> int:
@@ -1104,6 +1301,8 @@ def record_alert_notification(payload: dict) -> int:
                 "startsAt": str(a.get("startsAt", "")),
             })
             count += 1
+        if count:
+            _save_alert_log_locked()
     LOG.info("alert webhook: %d alert(s), status %s", count, payload.get("status"))
     return count
 
@@ -1122,10 +1321,11 @@ def render_alerts_page() -> str:
                     + "</td><td>" + e(it["target"]) + "</td><td>" + e(it["summary"]) + "</td><td class=\"muted\">"
                     + e(extra) + "</td></tr>")
     if not rows:
-        rows.append("<tr><td colspan=\"7\" class=\"muted\">No alert notifications received since plan-bridge started.</td></tr>")
+        rows.append("<tr><td colspan=\"7\" class=\"muted\">No alert notifications received yet.</td></tr>")
     body = ("<h1>Grafana alert notifications</h1>"
             "<p class=\"muted\">Received on the provisioned default contact point (webhook to "
-            "<code>http://plan-bridge:8080/alerts/webhook</code>). Kept in memory, newest first, last "
+            "<code>http://plan-bridge:8080/alerts/webhook</code>). Saved to <code>alerts.json</code> on the "
+            "<code>plan_bridge_data</code> volume, so the history survives restarts and rebuilds. Newest first, last "
             + str(ALERT_LOG.maxlen) + ". Times are UTC.</p>"
             "<table><thead><tr><th>Received</th><th>Status</th><th>Alert</th><th>Severity</th><th>Target</th>"
             "<th>Summary</th><th>Labels</th></tr></thead><tbody>" + "".join(rows) + "</tbody></table>"
@@ -1825,7 +2025,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_body(200, "application/json", json.dumps({
                     "status": "ok",
                     "targets": sorted(TARGETS),
+                    "targets_source": TARGETS_SOURCE,
                     "password_configured": bool(SQL_PASSWORD),
+                    "alerts_file": alert_log_path(),
                     "endpoints": ["/", "/plan", "/live-plan", "/deadlock", "/deadlock/download", "/alerts",
                                   "POST /alerts/webhook", "/ag-failovers", "POST /ag-failovers/ack", "/metrics"],
                     "data_dir": data_dir(),
@@ -1931,10 +2133,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def send_body(self, status: int, content_type: str, body: str, download_name: str | None = None,
                   extra_headers: dict | None = None):
+        if content_type.startswith("text/html"):
+            body = public_html(body)
         data = body.encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         for key, value in (extra_headers or {}).items():
+            if key == "Location":
+                value = public_path(value)
             self.send_header(key, value)
         if download_name:
             safe = re.sub(r"[^A-Za-z0-9._-]", "", download_name) or "download"
@@ -1953,7 +2159,7 @@ class Handler(BaseHTTPRequestHandler):
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     if not SQL_PASSWORD:
-        LOG.warning("SQL_EXPORTER_PASSWORD is not set; /plan requests will fail to log in")
+        LOG.warning("SQL_EXPORTER_PASSWORD (or SQL_EXPORTER_PASSWORD_FILE) is not set; SQL Server logins will fail")
     if not os.path.isfile(STATIC_FILE):
         LOG.error("missing %s", STATIC_FILE)
         return 1
@@ -1963,9 +2169,14 @@ def main() -> int:
             LOG.error("%s is not writable; failover acknowledgements cannot be saved", data_dir())
     except OSError as exc:
         LOG.error("cannot create %s: %s", data_dir(), exc)
+    LOG.info("loaded %d alert notification(s) from %s", load_alert_log(), alert_log_path())
+    ca_file = configure_strict_tls()
+    if ca_file:
+        LOG.info("strict SQL Server TLS: verifying server certificates against %s", ca_file)
     threading.Thread(target=ag_failover_worker, name="ag-failover-poll", daemon=True).start()
     server = ThreadingHTTPServer(("0.0.0.0", LISTEN_PORT), Handler)
-    LOG.info("plan-bridge listening on port %d; targets: %s", LISTEN_PORT, ", ".join(sorted(TARGETS)))
+    LOG.info("plan-bridge listening on port %d; targets (%s): %s; public URL %s", LISTEN_PORT, TARGETS_SOURCE,
+             ", ".join(sorted(TARGETS)), PLAN_BRIDGE_BASE_URL)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
