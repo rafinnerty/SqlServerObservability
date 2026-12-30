@@ -213,7 +213,7 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "h": 5,
+        "h": 2,
         "w": 6,
         "x": 0,
         "y": 0
@@ -282,7 +282,11 @@
         "colorMode": "value",
         "graphMode": "area",
         "textMode": "value_and_name",
-        "orientation": "auto"
+        "orientation": "auto",
+        "text": {
+          "titleSize": 12,
+          "valueSize": 20
+        }
       },
       "description": "mssql_instance_up: 1 (UP) when the collector query succeeded on that SQL Server, 0 or missing when it did not. Unlike the automatic up metric, this ignores Prometheus scrape targets that are not SQL Server instances."
     },
@@ -295,7 +299,7 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "h": 5,
+        "h": 2,
         "w": 6,
         "x": 6,
         "y": 0
@@ -343,7 +347,11 @@
         "colorMode": "value",
         "graphMode": "area",
         "textMode": "value_and_name",
-        "orientation": "auto"
+        "orientation": "auto",
+        "text": {
+          "titleSize": 12,
+          "valueSize": 20
+        }
       }
     },
     {
@@ -355,7 +363,7 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "h": 5,
+        "h": 2,
         "w": 6,
         "x": 12,
         "y": 0
@@ -411,7 +419,11 @@
         "colorMode": "value",
         "graphMode": "area",
         "textMode": "value_and_name",
-        "orientation": "auto"
+        "orientation": "auto",
+        "text": {
+          "titleSize": 12,
+          "valueSize": 20
+        }
       },
       "description": "Lowest PLE across buffer nodes. The old '300 seconds' rule of thumb is not meaningful on servers with large memory; watch the trend."
     },
@@ -424,7 +436,7 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "h": 5,
+        "h": 2,
         "w": 6,
         "x": 18,
         "y": 0
@@ -472,7 +484,11 @@
         "colorMode": "value",
         "graphMode": "area",
         "textMode": "value_and_name",
-        "orientation": "auto"
+        "orientation": "auto",
+        "text": {
+          "titleSize": 12,
+          "valueSize": 20
+        }
       }
     },
     {
@@ -486,9 +502,9 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 5,
+        "y": 2,
         "w": 12,
-        "h": 4
+        "h": 2
       },
       "links": [
         {
@@ -514,7 +530,7 @@
       "fieldConfig": {
         "defaults": {
           "unit": "short",
-          "noValue": "No AG data from plan-bridge",
+          "noValue": "n/a",
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -539,9 +555,16 @@
                   "text": "OK",
                   "color": "green",
                   "index": 0
-                },
-                "1": {
-                  "text": "UNACKED FAILOVER",
+                }
+              }
+            },
+            {
+              "type": "range",
+              "options": {
+                "from": 1,
+                "to": 1000000000,
+                "result": {
+                  "text": "Not OK",
                   "color": "red",
                   "index": 1
                 }
@@ -582,23 +605,27 @@
         "orientation": "auto",
         "justifyMode": "auto",
         "wideLayout": true,
-        "showPercentChange": false
+        "showPercentChange": false,
+        "text": {
+          "titleSize": 12,
+          "valueSize": 20
+        }
       }
     },
     {
       "id": 14,
       "type": "stat",
       "title": "Last AG Failover",
-      "description": "How long ago the latest known failover of each availability group happened (mssql_ag_seconds_since_failover from plan-bridge). Red within the last hour, orange within 24 hours. Click for the full failover and acknowledgement history.",
+      "description": "How long ago the latest known failover of each availability group happened (mssql_ag_seconds_since_failover from plan-bridge). Green None when no failover is recorded; the elapsed time is red when at least one failover is recorded. Click for the full failover and acknowledgement history.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
       "gridPos": {
         "x": 12,
-        "y": 5,
+        "y": 2,
         "w": 12,
-        "h": 4
+        "h": 2
       },
       "links": [
         {
@@ -625,28 +652,35 @@
         "defaults": {
           "unit": "dtdurations",
           "decimals": 0,
-          "noValue": "No failover recorded",
+          "noValue": "None",
           "thresholds": {
             "mode": "absolute",
             "steps": [
               {
-                "color": "red",
+                "color": "green",
                 "value": null
               },
               {
-                "color": "orange",
-                "value": 3600
-              },
-              {
-                "color": "green",
-                "value": 86400
+                "color": "red",
+                "value": 0
               }
             ]
           },
           "color": {
             "mode": "thresholds"
           },
-          "mappings": [],
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "None",
+                  "color": "green"
+                }
+              }
+            }
+          ],
           "links": [
             {
               "title": "Failover history in plan-bridge",
@@ -671,7 +705,11 @@
         "orientation": "auto",
         "justifyMode": "auto",
         "wideLayout": true,
-        "showPercentChange": false
+        "showPercentChange": false,
+        "text": {
+          "titleSize": 12,
+          "valueSize": 20
+        }
       }
     },
     {
@@ -686,7 +724,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 9
+        "y": 4
       },
       "targets": [
         {
@@ -738,7 +776,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 9
+        "y": 4
       },
       "targets": [
         {
@@ -790,7 +828,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 17
+        "y": 12
       },
       "targets": [
         {
@@ -842,7 +880,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 17
+        "y": 12
       },
       "targets": [
         {
@@ -896,7 +934,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 17
+        "y": 12
       },
       "targets": [
         {
@@ -949,7 +987,7 @@
         "h": 9,
         "w": 24,
         "x": 0,
-        "y": 25
+        "y": 20
       },
       "targets": [
         {
@@ -1002,7 +1040,7 @@
         "h": 9,
         "w": 12,
         "x": 0,
-        "y": 34
+        "y": 29
       },
       "targets": [
         {
@@ -1066,7 +1104,7 @@
         "h": 9,
         "w": 12,
         "x": 12,
-        "y": 34
+        "y": 29
       },
       "targets": [
         {

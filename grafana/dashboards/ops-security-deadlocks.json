@@ -221,7 +221,7 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "h": 4,
+        "h": 2,
         "w": 6,
         "x": 0,
         "y": 1
@@ -287,7 +287,11 @@
         "graphMode": "none",
         "textMode": "value_and_name",
         "orientation": "auto",
-        "justifyMode": "auto"
+        "justifyMode": "auto",
+        "text": {
+          "titleSize": 12,
+          "valueSize": 20
+        }
       }
     },
     {
@@ -300,7 +304,7 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "h": 4,
+        "h": 2,
         "w": 3,
         "x": 6,
         "y": 1
@@ -369,7 +373,11 @@
         "graphMode": "none",
         "textMode": "value_and_name",
         "orientation": "auto",
-        "justifyMode": "auto"
+        "justifyMode": "auto",
+        "text": {
+          "titleSize": 12,
+          "valueSize": 20
+        }
       }
     },
     {
@@ -382,7 +390,7 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "h": 4,
+        "h": 2,
         "w": 3,
         "x": 9,
         "y": 1
@@ -452,7 +460,11 @@
         "graphMode": "none",
         "textMode": "value_and_name",
         "orientation": "auto",
-        "justifyMode": "auto"
+        "justifyMode": "auto",
+        "text": {
+          "titleSize": 12,
+          "valueSize": 20
+        }
       }
     },
     {
@@ -465,7 +477,7 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "h": 4,
+        "h": 2,
         "w": 3,
         "x": 12,
         "y": 1
@@ -534,7 +546,11 @@
         "graphMode": "none",
         "textMode": "value_and_name",
         "orientation": "auto",
-        "justifyMode": "auto"
+        "justifyMode": "auto",
+        "text": {
+          "titleSize": 12,
+          "valueSize": 20
+        }
       }
     },
     {
@@ -547,7 +563,7 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "h": 4,
+        "h": 2,
         "w": 3,
         "x": 15,
         "y": 1
@@ -616,7 +632,11 @@
         "graphMode": "none",
         "textMode": "value_and_name",
         "orientation": "auto",
-        "justifyMode": "auto"
+        "justifyMode": "auto",
+        "text": {
+          "titleSize": 12,
+          "valueSize": 20
+        }
       }
     },
     {
@@ -629,7 +649,7 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "h": 4,
+        "h": 2,
         "w": 3,
         "x": 18,
         "y": 1
@@ -694,7 +714,11 @@
         "graphMode": "none",
         "textMode": "value_and_name",
         "orientation": "auto",
-        "justifyMode": "auto"
+        "justifyMode": "auto",
+        "text": {
+          "titleSize": 12,
+          "valueSize": 20
+        }
       }
     },
     {
@@ -707,7 +731,7 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "h": 4,
+        "h": 2,
         "w": 3,
         "x": 21,
         "y": 1
@@ -772,7 +796,11 @@
         "graphMode": "none",
         "textMode": "value_and_name",
         "orientation": "auto",
-        "justifyMode": "auto"
+        "justifyMode": "auto",
+        "text": {
+          "titleSize": 12,
+          "valueSize": 20
+        }
       }
     },
     {
@@ -785,7 +813,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 5
+        "y": 3
       }
     },
     {
@@ -801,7 +829,7 @@
         "h": 9,
         "w": 10,
         "x": 0,
-        "y": 6
+        "y": 4
       },
       "targets": [
         {
@@ -896,7 +924,7 @@
         "h": 9,
         "w": 14,
         "x": 10,
-        "y": 6
+        "y": 4
       },
       "targets": [
         {
@@ -1033,7 +1061,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 15
+        "y": 13
       },
       "targets": [
         {
@@ -1147,7 +1175,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 23
+        "y": 21
       }
     },
     {
@@ -1163,7 +1191,7 @@
         "h": 9,
         "w": 12,
         "x": 0,
-        "y": 24
+        "y": 22
       },
       "targets": [
         {
@@ -1235,7 +1263,7 @@
         "h": 9,
         "w": 12,
         "x": 12,
-        "y": 24
+        "y": 22
       },
       "targets": [
         {
@@ -1313,7 +1341,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 33
+        "y": 31
       }
     },
     {
@@ -1329,7 +1357,7 @@
         "h": 9,
         "w": 12,
         "x": 0,
-        "y": 34
+        "y": 32
       },
       "targets": [
         {
@@ -1496,7 +1524,7 @@
         "h": 9,
         "w": 12,
         "x": 12,
-        "y": 34
+        "y": 32
       },
       "targets": [
         {
@@ -1584,7 +1612,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 43
+        "y": 41
       }
     },
     {
@@ -1600,7 +1628,7 @@
         "h": 9,
         "w": 12,
         "x": 0,
-        "y": 44
+        "y": 42
       },
       "targets": [
         {
@@ -1666,7 +1694,7 @@
         "h": 9,
         "w": 12,
         "x": 12,
-        "y": 44
+        "y": 42
       },
       "targets": [
         {

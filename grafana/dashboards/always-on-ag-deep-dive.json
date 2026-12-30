@@ -245,7 +245,7 @@
         "x": 0,
         "y": 1,
         "w": 8,
-        "h": 4
+        "h": 2
       },
       "targets": [
         {
@@ -325,7 +325,11 @@
         "orientation": "auto",
         "justifyMode": "auto",
         "wideLayout": true,
-        "showPercentChange": false
+        "showPercentChange": false,
+        "text": {
+          "titleSize": 12,
+          "valueSize": 20
+        }
       }
     },
     {
@@ -341,7 +345,7 @@
         "x": 8,
         "y": 1,
         "w": 8,
-        "h": 4
+        "h": 2
       },
       "targets": [
         {
@@ -385,17 +389,17 @@
               "type": "value",
               "options": {
                 "0": {
-                  "text": "NOT HEALTHY",
+                  "text": "Not OK",
                   "color": "red",
                   "index": 2
                 },
                 "1": {
-                  "text": "PARTIALLY HEALTHY",
+                  "text": "Partial",
                   "color": "orange",
                   "index": 1
                 },
                 "2": {
-                  "text": "HEALTHY",
+                  "text": "OK",
                   "color": "green",
                   "index": 0
                 }
@@ -429,7 +433,11 @@
         "orientation": "auto",
         "justifyMode": "auto",
         "wideLayout": true,
-        "showPercentChange": false
+        "showPercentChange": false,
+        "text": {
+          "titleSize": 12,
+          "valueSize": 20
+        }
       }
     },
     {
@@ -445,7 +453,7 @@
         "x": 16,
         "y": 1,
         "w": 8,
-        "h": 4
+        "h": 2
       },
       "targets": [
         {
@@ -485,12 +493,12 @@
               "type": "value",
               "options": {
                 "0": {
-                  "text": "DISCONNECTED",
+                  "text": "Not OK",
                   "color": "red",
                   "index": 1
                 },
                 "1": {
-                  "text": "CONNECTED",
+                  "text": "OK",
                   "color": "green",
                   "index": 0
                 }
@@ -524,7 +532,11 @@
         "orientation": "auto",
         "justifyMode": "auto",
         "wideLayout": true,
-        "showPercentChange": false
+        "showPercentChange": false,
+        "text": {
+          "titleSize": 12,
+          "valueSize": 20
+        }
       }
     },
     {
@@ -538,9 +550,9 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 5,
+        "y": 3,
         "w": 12,
-        "h": 4
+        "h": 2
       },
       "links": [
         {
@@ -566,7 +578,7 @@
       "fieldConfig": {
         "defaults": {
           "unit": "short",
-          "noValue": "No AG data from plan-bridge",
+          "noValue": "n/a",
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -591,9 +603,16 @@
                   "text": "OK",
                   "color": "green",
                   "index": 0
-                },
-                "1": {
-                  "text": "UNACKED FAILOVER",
+                }
+              }
+            },
+            {
+              "type": "range",
+              "options": {
+                "from": 1,
+                "to": 1000000000,
+                "result": {
+                  "text": "Not OK",
                   "color": "red",
                   "index": 1
                 }
@@ -634,23 +653,27 @@
         "orientation": "auto",
         "justifyMode": "auto",
         "wideLayout": true,
-        "showPercentChange": false
+        "showPercentChange": false,
+        "text": {
+          "titleSize": 12,
+          "valueSize": 20
+        }
       }
     },
     {
       "id": 18,
       "type": "stat",
       "title": "Last AG Failover",
-      "description": "How long ago the latest known failover of each availability group happened (mssql_ag_seconds_since_failover from plan-bridge). Red within the last hour, orange within 24 hours. Click for the full failover and acknowledgement history.",
+      "description": "How long ago the latest known failover of each availability group happened (mssql_ag_seconds_since_failover from plan-bridge). Green None when no failover is recorded; the elapsed time is red when at least one failover is recorded. Click for the full failover and acknowledgement history.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
       "gridPos": {
         "x": 12,
-        "y": 5,
+        "y": 3,
         "w": 12,
-        "h": 4
+        "h": 2
       },
       "links": [
         {
@@ -677,28 +700,35 @@
         "defaults": {
           "unit": "dtdurations",
           "decimals": 0,
-          "noValue": "No failover recorded",
+          "noValue": "None",
           "thresholds": {
             "mode": "absolute",
             "steps": [
               {
-                "color": "red",
+                "color": "green",
                 "value": null
               },
               {
-                "color": "orange",
-                "value": 3600
-              },
-              {
-                "color": "green",
-                "value": 86400
+                "color": "red",
+                "value": 0
               }
             ]
           },
           "color": {
             "mode": "thresholds"
           },
-          "mappings": [],
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "None",
+                  "color": "green"
+                }
+              }
+            }
+          ],
           "links": [
             {
               "title": "Failover history in plan-bridge",
@@ -723,7 +753,11 @@
         "orientation": "auto",
         "justifyMode": "auto",
         "wideLayout": true,
-        "showPercentChange": false
+        "showPercentChange": false,
+        "text": {
+          "titleSize": 12,
+          "valueSize": 20
+        }
       }
     },
     {
@@ -733,7 +767,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 9,
+        "y": 5,
         "w": 24,
         "h": 1
       },
@@ -750,9 +784,9 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 10,
+        "y": 6,
         "w": 8,
-        "h": 4
+        "h": 2
       },
       "targets": [
         {
@@ -788,7 +822,7 @@
               "type": "value",
               "options": {
                 "0": {
-                  "text": "NOT SYNCHRONIZING",
+                  "text": "Not OK",
                   "color": "red",
                   "index": 0
                 },
@@ -798,7 +832,7 @@
                   "index": 1
                 },
                 "2": {
-                  "text": "SYNCHRONIZED",
+                  "text": "OK",
                   "color": "green",
                   "index": 2
                 },
@@ -842,7 +876,11 @@
         "orientation": "auto",
         "justifyMode": "auto",
         "wideLayout": true,
-        "showPercentChange": false
+        "showPercentChange": false,
+        "text": {
+          "titleSize": 12,
+          "valueSize": 20
+        }
       }
     },
     {
@@ -856,9 +894,9 @@
       },
       "gridPos": {
         "x": 8,
-        "y": 10,
+        "y": 6,
         "w": 8,
-        "h": 4
+        "h": 2
       },
       "targets": [
         {
@@ -898,12 +936,12 @@
               "type": "value",
               "options": {
                 "0": {
-                  "text": "NOT READY",
+                  "text": "Not OK",
                   "color": "orange",
                   "index": 1
                 },
                 "1": {
-                  "text": "READY",
+                  "text": "OK",
                   "color": "green",
                   "index": 0
                 }
@@ -937,7 +975,11 @@
         "orientation": "auto",
         "justifyMode": "auto",
         "wideLayout": true,
-        "showPercentChange": false
+        "showPercentChange": false,
+        "text": {
+          "titleSize": 12,
+          "valueSize": 20
+        }
       }
     },
     {
@@ -951,9 +993,9 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 10,
+        "y": 6,
         "w": 8,
-        "h": 4
+        "h": 2
       },
       "targets": [
         {
@@ -993,12 +1035,12 @@
               "type": "value",
               "options": {
                 "0": {
-                  "text": "MOVING",
+                  "text": "OK",
                   "color": "green",
                   "index": 1
                 },
                 "1": {
-                  "text": "SUSPENDED",
+                  "text": "Not OK",
                   "color": "red",
                   "index": 0
                 }
@@ -1032,7 +1074,11 @@
         "orientation": "auto",
         "justifyMode": "auto",
         "wideLayout": true,
-        "showPercentChange": false
+        "showPercentChange": false,
+        "text": {
+          "titleSize": 12,
+          "valueSize": 20
+        }
       }
     },
     {
@@ -1046,9 +1092,9 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 14,
+        "y": 8,
         "w": 12,
-        "h": 4
+        "h": 2
       },
       "targets": [
         {
@@ -1127,7 +1173,11 @@
         "orientation": "auto",
         "justifyMode": "auto",
         "wideLayout": true,
-        "showPercentChange": false
+        "showPercentChange": false,
+        "text": {
+          "titleSize": 12,
+          "valueSize": 20
+        }
       }
     },
     {
@@ -1141,9 +1191,9 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 14,
+        "y": 8,
         "w": 12,
-        "h": 4
+        "h": 2
       },
       "targets": [
         {
@@ -1212,7 +1262,11 @@
         "orientation": "auto",
         "justifyMode": "auto",
         "wideLayout": true,
-        "showPercentChange": false
+        "showPercentChange": false,
+        "text": {
+          "titleSize": 12,
+          "valueSize": 20
+        }
       }
     },
     {
@@ -1226,7 +1280,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 18,
+        "y": 10,
         "w": 12,
         "h": 8
       },
@@ -1315,7 +1369,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 18,
+        "y": 10,
         "w": 12,
         "h": 8
       },
@@ -1404,7 +1458,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 26,
+        "y": 18,
         "w": 24,
         "h": 7
       },
@@ -1489,7 +1543,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 33,
+        "y": 25,
         "w": 24,
         "h": 1
       },
@@ -1506,7 +1560,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 34,
+        "y": 26,
         "w": 24,
         "h": 6
       },
@@ -1665,7 +1719,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 40,
+        "y": 32,
         "w": 24,
         "h": 8
       },
