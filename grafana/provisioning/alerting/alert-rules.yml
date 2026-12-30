@@ -155,6 +155,54 @@ groups:
         annotations:
           summary: "AG {{ .Labels.ag_name }}: {{ .Labels.db }} on {{ .Labels.replica }} is NOT SYNCHRONIZING or suspended"
           description: "Data movement for this availability database replica is suspended or not synchronizing, so the secondary is falling behind and is not failover ready. Resume with ALTER DATABASE ... SET HADR RESUME after fixing the cause."
+      - uid: sqlobs-ag-failover-unacked
+        title: "Always On AG Failover Unacknowledged"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource:
+                type: prometheus
+                uid: prometheus
+              editorMode: code
+              expr: "max by (ag_name) (mssql_ag_unacknowledged_failover)"
+              instant: true
+              range: false
+              intervalMs: 15000
+              maxDataPoints: 43200
+              legendFormat: ""
+          - refId: C
+            relativeTimeRange:
+              from: 0
+              to: 0
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              datasource:
+                type: __expr__
+                uid: __expr__
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        isPaused: false
+        labels:
+          severity: critical
+          stack: sql-observability
+        annotations:
+          summary: "Always On AG {{ .Labels.ag_name }} failed over and nobody has acknowledged it yet"
+          description: "The primary replica of {{ .Labels.ag_name }} moved (detected from AlwaysOn_health*.xel or live role polling by plan-bridge). Check why it failed over, that backups and Agent jobs follow the new primary, then acknowledge it at http://localhost:8080/ag-failovers to clear this alert."
+          runbook_url: "http://localhost:8080/ag-failovers"
   - orgId: 1
     name: sql-server-capacity-reliability
     folder: SQL Server Alerts

@@ -15,6 +15,14 @@ Endpoints
   GET /live-plan?target=sql1&plan_handle=0x...   -> the cached plan for a plan_handle
   POST /alerts/webhook                          -> Grafana alerting webhook receiver (default contact point)
   GET /alerts                                   -> the most recent alert notifications received
+  GET /ag-failovers                             -> Always On failover tracker: current primary, status,
+                                                   how long ago, acknowledgement form and history
+  POST /ag-failovers/ack                        -> acknowledge an AG failover (form or JSON)
+  GET /metrics                                  -> Prometheus metrics (mssql_ag_*failover*)
+
+plan-bridge has no built-in authentication. It binds to 127.0.0.1 on the host by
+default (BIND_HOST); put an authenticating reverse proxy in front of it before
+exposing it to anyone else.
 
 The visualizer file itself is never modified on disk: a small bootstrap <script> is
 appended just before </body> of the response. It calls the visualizer's own
@@ -29,6 +37,7 @@ import logging
 import os
 import re
 import sys
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
@@ -44,7 +53,9 @@ TARGETS = {
 SQL_PORT = int(os.environ.get("SQL_PORT", "1433"))
 SQL_USER = os.environ.get("SQL_EXPORTER_USER", "sql_exporter_mon")
 SQL_PASSWORD = os.environ.get("SQL_EXPORTER_PASSWORD", "")
-LISTEN_PORT = int(os.environ.get("PLAN_BRIDGE_PORT", "8080"))
+# Port inside the container. Deliberately not PLAN_BRIDGE_PORT: that .env setting is the
+# published host port, and .env is also loaded into this container.
+LISTEN_PORT = int(os.environ.get("PLAN_BRIDGE_LISTEN_PORT", "8080"))
 STATIC_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "plan_visualizer_v4.html")
 
 MAX_DB_NAME_LEN = 128
@@ -1123,6 +1134,685 @@ def render_alerts_page() -> str:
     return _page("Alert notifications", body)
 
 
+# ---------------------------------------------------------------------------
+# Always On failover tracking with acknowledgement
+#   GET  /ag-failovers        -> current primary, failover status, how long ago, history
+#   POST /ag-failovers/ack    -> acknowledge the latest failover of an AG (form or JSON)
+#   GET  /metrics             -> Prometheus metrics (scraped by the plan_bridge job)
+#
+# Two sources, both readable with VIEW SERVER STATE only:
+#   1. AlwaysOn_health*.xel: availability_replica_state_change events where the
+#      replica reached PRIMARY_NORMAL, read from every target (a replica logs its
+#      own transitions, so sql1 and sql2 each hold half the story). Sorted per AG,
+#      a PRIMARY_NORMAL transition counts as a failover when the replica differs
+#      from the previous primary. The first transition (AG creation) and restarts
+#      that come back on the same primary are not failovers.
+#   2. Live role polling (sys.dm_hadr_availability_replica_states): if the primary
+#      replica differs from the one plan-bridge saw on its previous poll and no
+#      AlwaysOn_health event covers it, a live-detected failover is recorded at
+#      once. A later AlwaysOn_health event inside the poll window upgrades it to
+#      the exact timestamp. The very first poll only records a baseline.
+# State (events and acknowledgements) is kept in $PLAN_BRIDGE_DATA_DIR/failovers.json
+# on the plan_bridge_data Docker volume, so it survives container rebuilds.
+# ---------------------------------------------------------------------------
+
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+
+FAILOVER_FILE_NAME = "failovers.json"
+AG_POLL_SECONDS = max(5.0, float(os.environ.get("AG_POLL_SECONDS", "15") or 15))
+AG_METRICS_MAX_AGE = 60.0
+MAX_ACK_BODY_BYTES = 16_384
+MAX_ACK_BY_LEN = 100
+MAX_ACK_NOTE_LEN = 500
+MAX_AG_NAME_LEN = 128
+MAX_FAILOVER_EVENTS = 500
+XE_MATCH_TOLERANCE = timedelta(seconds=2)
+LIVE_WINDOW_SLACK = timedelta(seconds=5)
+
+# Prometheus metrics served on /metrics. tools/ci/validate_repo.py reads this
+# dictionary so dashboards and alert rules may use these names.
+AG_METRICS = {
+    "mssql_ag_unacknowledged_failover": (
+        "gauge", "1 if the latest failover of the availability group has not been acknowledged in plan-bridge, else 0."),
+    "mssql_ag_seconds_since_failover": (
+        "gauge", "Seconds since the latest known failover of the availability group."),
+    "mssql_ag_last_failover_timestamp_seconds": (
+        "gauge", "Unix timestamp (UTC) of the latest known failover of the availability group."),
+    "mssql_ag_failover_events_total": (
+        "counter", "Number of failover events plan-bridge knows about for the availability group."),
+    "mssql_ag_failover_poll_up": (
+        "gauge", "1 if plan-bridge's last Always On poll of the target succeeded, else 0."),
+}
+
+# Map values of the hadr replica state, used only when an event has no <text>.
+HADR_REPLICA_STATES = {
+    "0": "RESOLVING_NORMAL", "1": "RESOLVING_PENDING_FAILOVER", "2": "PRIMARY_PENDING",
+    "3": "PRIMARY_NORMAL", "4": "SECONDARY_NORMAL", "5": "NOT_AVAILABLE",
+}
+
+AG_XE_SQL = """
+SELECT CAST(x.timestamp_utc AS datetime2(3)) AS ts_utc,
+       CAST(x.event_data AS nvarchar(max))   AS event_data
+FROM sys.fn_xe_file_target_read_file(N'AlwaysOn_health*.xel', NULL, NULL, NULL) AS x
+WHERE x.object_name = N'availability_replica_state_change'
+"""
+
+AG_LIVE_SQL = """
+SELECT ag.name                              AS ag_name,
+       ar.replica_server_name               AS replica,
+       CAST(ISNULL(ars.role, 0) AS int)     AS role,
+       CAST(ISNULL(ars.is_local, 0) AS int) AS is_local,
+       ags.primary_replica                  AS primary_replica,
+       CAST(@@SERVERNAME AS nvarchar(256))  AS server_name
+FROM sys.availability_groups AS ag
+INNER JOIN sys.availability_replicas AS ar ON ar.group_id = ag.group_id
+LEFT JOIN sys.dm_hadr_availability_replica_states AS ars ON ars.replica_id = ar.replica_id
+LEFT JOIN sys.dm_hadr_availability_group_states AS ags ON ags.group_id = ag.group_id
+"""
+
+STATE_LOCK = threading.RLock()
+POLL_LOCK = threading.Lock()
+AG_CACHE: dict = {"polled_mono": None, "polled_at": None, "targets": {}}
+
+
+def data_dir() -> str:
+    return os.environ.get("PLAN_BRIDGE_DATA_DIR", "/data") or "/data"
+
+
+def failover_state_path() -> str:
+    return os.path.join(data_dir(), FAILOVER_FILE_NAME)
+
+
+def _empty_state() -> dict:
+    return {"version": 1, "ags": {}, "events": []}
+
+
+def load_failover_state() -> dict:
+    path = failover_state_path()
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            state = json.load(fh)
+    except FileNotFoundError:
+        return _empty_state()
+    except (OSError, ValueError) as exc:
+        LOG.warning("could not read %s (%s); starting with empty failover state", path, exc)
+        return _empty_state()
+    if not isinstance(state, dict):
+        return _empty_state()
+    if not isinstance(state.get("ags"), dict):
+        state["ags"] = {}
+    if not isinstance(state.get("events"), list):
+        state["events"] = []
+    state["events"] = [e for e in state["events"] if isinstance(e, dict) and e.get("ag_name") and e.get("failover_ts")]
+    state["version"] = 1
+    return state
+
+
+def save_failover_state(state: dict) -> None:
+    """Write failovers.json atomically (temp file + rename in the same folder)."""
+    directory = data_dir()
+    os.makedirs(directory, exist_ok=True)
+    state["events"] = sorted(state["events"], key=lambda e: e["failover_ts"])[-MAX_FAILOVER_EVENTS:]
+    fd, tmp = tempfile.mkstemp(prefix=".failovers-", suffix=".json", dir=directory)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(state, fh, indent=2, sort_keys=True)
+        os.replace(tmp, failover_state_path())
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _utc_iso(ts: datetime) -> str:
+    ts = ts.astimezone(timezone.utc)
+    return ts.strftime("%Y-%m-%dT%H:%M:%S.") + f"{ts.microsecond // 1000:03d}Z"
+
+
+def _parse_iso(text) -> datetime | None:
+    if not isinstance(text, str) or len(text) > MAX_TS_LEN:
+        return None
+    return parse_event_timestamp(text)
+
+
+def _same_replica(a, b) -> bool:
+    return bool(a) and bool(b) and str(a).strip().upper() == str(b).strip().upper()
+
+
+def format_ago(seconds: float) -> str:
+    """Human-readable age: 45s, 12m 5s, 2h 14m, 3d 4h."""
+    s = max(0, int(seconds))
+    days, rem = divmod(s, 86400)
+    hours, rem = divmod(rem, 3600)
+    minutes, secs = divmod(rem, 60)
+    if days:
+        return f"{days}d {hours}h"
+    if hours:
+        return f"{hours}h {minutes}m"
+    if minutes:
+        return f"{minutes}m {secs}s"
+    return f"{secs}s"
+
+
+def _xe_field(ev, name: str) -> str:
+    """Text of an XE <data name=...> field: the map <text> if present, else <value>."""
+    for data in ev.iter("data"):
+        if data.get("name") == name:
+            text = data.find("text")
+            if text is not None and (text.text or "").strip():
+                return text.text.strip()
+            value = data.find("value")
+            if value is not None and value.text is not None:
+                return value.text.strip()
+            return ""
+    return ""
+
+
+def _state_name(raw: str) -> str:
+    raw = (raw or "").strip()
+    return HADR_REPLICA_STATES.get(raw, raw.upper())
+
+
+def parse_ag_state_change_event(event_data, ts_utc=None, server: str = "") -> dict | None:
+    """Return {ag_name, ts, replica, previous_state, current_state, server} for a
+    transition to PRIMARY_NORMAL, else None."""
+    if isinstance(event_data, bytes):
+        event_data = event_data.decode("utf-8", "replace")
+    if not event_data or len(event_data) > 1_000_000:
+        return None
+    upper = event_data.upper()
+    if "<!DOCTYPE" in upper or "<!ENTITY" in upper:
+        return None
+    try:
+        ev = ET.fromstring(event_data)
+    except ET.ParseError:
+        return None
+    if ev.get("name") not in (None, "availability_replica_state_change"):
+        return None
+    current = _state_name(_xe_field(ev, "current_state"))
+    if current != "PRIMARY_NORMAL":
+        return None
+    previous = _state_name(_xe_field(ev, "previous_state"))
+    ag_name = _xe_field(ev, "availability_group_name")
+    if not ag_name:
+        return None
+    replica = _xe_field(ev, "availability_replica_name") or server
+    if isinstance(ts_utc, datetime):
+        ts = ts_utc.replace(tzinfo=timezone.utc) if ts_utc.tzinfo is None else ts_utc.astimezone(timezone.utc)
+    else:
+        ts = parse_event_timestamp(str(ts_utc or "")) or parse_event_timestamp(ev.get("timestamp", ""))
+    if ts is None:
+        return None
+    return {"ag_name": ag_name[:MAX_AG_NAME_LEN], "ts": ts, "replica": replica, "previous_state": previous,
+            "current_state": current, "server": server}
+
+
+def xe_failovers(transitions: list[dict]) -> list[dict]:
+    """Turn PRIMARY_NORMAL transitions (from every replica) into failovers: a transition
+    is a failover when its replica differs from the previous PRIMARY_NORMAL replica."""
+    seen: dict[tuple, dict] = {}
+    for t in transitions:
+        key = (t["ag_name"], t["ts"].strftime("%Y-%m-%dT%H:%M:%S"), str(t["replica"]).upper())
+        if key not in seen:
+            seen[key] = dict(t, servers=[t.get("server", "")])
+        elif t.get("server") and t["server"] not in seen[key]["servers"]:
+            seen[key]["servers"].append(t["server"])
+    by_ag: dict[str, list[dict]] = {}
+    for t in seen.values():
+        by_ag.setdefault(t["ag_name"], []).append(t)
+    out = []
+    for ag_name, items in by_ag.items():
+        items.sort(key=lambda t: t["ts"])
+        prev = None
+        for t in items:
+            if prev is not None and not _same_replica(prev["replica"], t["replica"]):
+                out.append({"ag_name": ag_name, "ts": t["ts"], "new_primary": t["replica"],
+                            "old_primary": prev["replica"], "previous_state": t["previous_state"],
+                            "servers": [s for s in t["servers"] if s]})
+            prev = t
+    return sorted(out, key=lambda f: f["ts"])
+
+
+def latest_xe_primaries(transitions: list[dict]) -> dict[str, dict]:
+    latest: dict[str, dict] = {}
+    for t in transitions:
+        cur = latest.get(t["ag_name"])
+        if cur is None or t["ts"] > cur["ts"]:
+            latest[t["ag_name"]] = t
+    return latest
+
+
+def _new_event(ag_name: str, ts: datetime, new_primary: str, old_primary: str, previous_state: str,
+               source: str, now: datetime, **extra) -> dict:
+    ev = {"id": ag_name + "|" + _utc_iso(ts), "ag_name": ag_name, "failover_ts": _utc_iso(ts),
+          "new_primary": new_primary or "", "old_primary": old_primary or "",
+          "previous_state": previous_state or "", "source": source, "detected_at": _utc_iso(now),
+          "acked": False, "ack_by": "", "ack_at": "", "note": ""}
+    ev.update(extra)
+    return ev
+
+
+def merge_failover_observations(state: dict, transitions: list[dict], live_primaries: dict[str, str],
+                                now: datetime) -> list[dict]:
+    """Merge AlwaysOn_health transitions and live primaries into state. Returns new events."""
+    events = state.setdefault("events", [])
+    ags = state.setdefault("ags", {})
+    added: list[dict] = []
+
+    # 1. AlwaysOn_health failovers (exact timestamps).
+    for f in xe_failovers(transitions):
+        ag_events = [e for e in events if e["ag_name"] == f["ag_name"]]
+        if any(e.get("source", "").startswith("AlwaysOn_health")
+               and (ts := _parse_iso(e["failover_ts"])) is not None
+               and abs(ts - f["ts"]) <= XE_MATCH_TOLERANCE for e in ag_events):
+            continue
+        upgraded = False
+        for e in ag_events:
+            if e.get("source") != "live role poll" or not _same_replica(e.get("new_primary"), f["new_primary"]):
+                continue
+            start = _parse_iso(e.get("window_start", "")) or _parse_iso(e["failover_ts"])
+            end = _parse_iso(e.get("detected_at", "")) or _parse_iso(e["failover_ts"])
+            if start is None or end is None:
+                continue
+            if start - LIVE_WINDOW_SLACK <= f["ts"] <= end + LIVE_WINDOW_SLACK:
+                e["live_detected_ts"] = e["failover_ts"]
+                e["failover_ts"] = _utc_iso(f["ts"])
+                e["source"] = "AlwaysOn_health (first seen by live role poll)"
+                e["previous_state"] = f["previous_state"]
+                e["old_primary"] = e.get("old_primary") or f["old_primary"]
+                upgraded = True
+                break
+        if upgraded:
+            continue
+        ev = _new_event(f["ag_name"], f["ts"], f["new_primary"], f["old_primary"], f["previous_state"],
+                        "AlwaysOn_health", now, reported_by=f["servers"])
+        events.append(ev)
+        added.append(ev)
+
+    # 2. Live role polling (immediate detection, and the baseline on first sight).
+    xe_latest = latest_xe_primaries(transitions)
+    for ag_name, primary in sorted(live_primaries.items()):
+        if not primary:
+            continue
+        info = ags.get(ag_name)
+        if info is None:
+            ags[ag_name] = {"first_seen": _utc_iso(now), "last_seen_primary": primary, "last_seen_at": _utc_iso(now)}
+            continue
+        last = info.get("last_seen_primary")
+        if last and not _same_replica(last, primary):
+            last_seen = _parse_iso(info.get("last_seen_at", "")) or now
+            covered = any(e["ag_name"] == ag_name and _same_replica(e.get("new_primary"), primary)
+                          and (ts := _parse_iso(e["failover_ts"])) is not None
+                          and ts >= last_seen - LIVE_WINDOW_SLACK for e in events)
+            if not covered:
+                ev = _new_event(ag_name, now, primary, last, "", "live role poll", now,
+                                window_start=_utc_iso(last_seen))
+                events.append(ev)
+                added.append(ev)
+        if not _same_replica(last, primary):
+            info["last_seen_primary"] = primary
+        info["last_seen_at"] = _utc_iso(now)
+
+    # AGs known only from AlwaysOn_health (e.g. every target unreachable for the live query).
+    for ag_name, t in xe_latest.items():
+        ags.setdefault(ag_name, {"first_seen": _utc_iso(now), "last_seen_primary": "", "last_seen_at": ""})
+        ags[ag_name]["xe_last_primary"] = t["replica"]
+        ags[ag_name]["xe_last_primary_ts"] = _utc_iso(t["ts"])
+    events.sort(key=lambda e: e["failover_ts"])
+    return added
+
+
+def live_primaries_from_rows(rows_by_target: dict[str, list]) -> dict[str, str]:
+    """Pick each AG's primary replica from AG_LIVE_SQL rows of every target.
+    A local replica reporting role 1 wins; then role 1 seen from another replica;
+    then sys.dm_hadr_availability_group_states.primary_replica."""
+    best: dict[str, tuple[int, str]] = {}
+    for rows in rows_by_target.values():
+        for ag_name, replica, role, is_local, primary_replica, _server in rows:
+            if not ag_name:
+                continue
+            cands = []
+            if role == 1 and replica:
+                cands.append((3 if is_local else 2, replica))
+            if primary_replica:
+                cands.append((1, primary_replica))
+            for rank, name in cands:
+                if ag_name not in best or rank > best[ag_name][0]:
+                    best[ag_name] = (rank, str(name))
+    return {ag: name for ag, (_, name) in best.items()}
+
+
+def fetch_ag_observations(target: str) -> dict:
+    """Read AlwaysOn_health transitions and live AG roles from one target."""
+    host = TARGETS[target]
+    out = {"target": target, "ok": False, "transitions": [], "rows": [], "notes": []}
+    try:
+        conn = connect(host)
+    except pymssql.Error as exc:
+        LOG.warning("AG poll: connect to %s failed: %s", target, exc)
+        out["notes"].append(f"cannot connect: {error_text(exc)}")
+        return out
+    try:
+        server = target
+        live_ok = xe_ok = False
+        try:
+            cur = conn.cursor()
+            cur.execute(AG_LIVE_SQL)
+            out["rows"] = [tuple(r) for r in cur.fetchall()]
+            live_ok = True
+            if out["rows"]:
+                server = out["rows"][0][5] or target
+            else:
+                cur.execute("SELECT CAST(@@SERVERNAME AS nvarchar(256))")
+                row = cur.fetchone()
+                server = (row[0] if row else None) or target
+            out["notes"].append(f"live roles: {len({r[0] for r in out['rows']})} AG(s)")
+        except pymssql.Error as exc:
+            LOG.warning("AG poll: live role query failed on %s: %s", target, exc)
+            out["notes"].append(f"live roles failed: {error_text(exc)}")
+        try:
+            cur = conn.cursor()
+            cur.execute(AG_XE_SQL)
+            count = 0
+            for ts_utc, event_data in cur.fetchall():
+                t = parse_ag_state_change_event(event_data, ts_utc, server)
+                if t is not None:
+                    out["transitions"].append(t)
+                    count += 1
+            xe_ok = True
+            out["notes"].append(f"AlwaysOn_health: {count} PRIMARY_NORMAL transition(s)")
+        except pymssql.Error as exc:
+            # No AlwaysOn_health files (standalone instance, session never started) is not an error.
+            LOG.info("AG poll: AlwaysOn_health read failed on %s: %s", target, exc)
+            out["notes"].append("AlwaysOn_health not readable (no files?)")
+        out["ok"] = live_ok or xe_ok
+        out["server"] = server
+    finally:
+        conn.close()
+    return out
+
+
+def poll_ag_failovers(max_age: float | None = None, fetch=None, now: datetime | None = None) -> dict:
+    """Refresh failover state from every target if the cache is older than max_age seconds."""
+    max_age = AG_POLL_SECONDS if max_age is None else max_age
+    fetch = fetch or fetch_ag_observations
+    with POLL_LOCK:
+        last = AG_CACHE.get("polled_mono")
+        if last is not None and max_age > 0 and time.monotonic() - last < max_age:
+            return AG_CACHE
+        with ThreadPoolExecutor(max_workers=max(1, len(TARGETS))) as pool:
+            results = list(pool.map(fetch, sorted(TARGETS)))
+        now = now or datetime.now(timezone.utc)
+        transitions = [t for r in results for t in r["transitions"]]
+        primaries = live_primaries_from_rows({r["target"]: r["rows"] for r in results})
+        with STATE_LOCK:
+            state = load_failover_state()
+            before = json.dumps(state, sort_keys=True)
+            added = merge_failover_observations(state, transitions, primaries, now)
+            state["last_poll"] = _utc_iso(now)
+            if json.dumps({k: v for k, v in state.items() if k != "last_poll"}, sort_keys=True) != \
+                    json.dumps({k: v for k, v in json.loads(before).items() if k != "last_poll"}, sort_keys=True) \
+                    or not os.path.exists(failover_state_path()):
+                try:
+                    save_failover_state(state)
+                except OSError as exc:
+                    LOG.error("could not write %s: %s", failover_state_path(), exc)
+        for ev in added:
+            LOG.warning("Always On failover detected: AG %s now primary on %s at %s (%s)",
+                        ev["ag_name"], ev["new_primary"], ev["failover_ts"], ev["source"])
+        AG_CACHE["polled_mono"] = time.monotonic()
+        AG_CACHE["polled_at"] = now
+        AG_CACHE["primaries"] = primaries
+        AG_CACHE["targets"] = {r["target"]: {"ok": r["ok"], "notes": r["notes"], "server": r.get("server", "")}
+                               for r in results}
+        return AG_CACHE
+
+
+def ag_summaries(state: dict, now: datetime, primaries: dict | None = None) -> list[dict]:
+    primaries = primaries or {}
+    names = set(state.get("ags", {})) | {e["ag_name"] for e in state.get("events", [])} | set(primaries)
+    out = []
+    for ag_name in sorted(names):
+        info = state.get("ags", {}).get(ag_name, {})
+        evs = sorted((e for e in state.get("events", []) if e["ag_name"] == ag_name), key=lambda e: e["failover_ts"])
+        latest = evs[-1] if evs else None
+        ts = _parse_iso(latest["failover_ts"]) if latest else None
+        out.append({
+            "ag_name": ag_name,
+            "current_primary": primaries.get(ag_name) or info.get("last_seen_primary") or info.get("xe_last_primary") or "",
+            "latest": latest,
+            "latest_ts": ts,
+            "seconds_since": (now - ts).total_seconds() if ts else None,
+            "unacknowledged": bool(latest and not latest.get("acked")),
+            "events": len(evs),
+        })
+    return out
+
+
+def acknowledge_failover(ag_name: str, failover_ts: str, ack_by: str = "", note: str = "",
+                         now: datetime | None = None) -> dict:
+    """Acknowledge a failover (normally the latest). Earlier unacknowledged failovers of the
+    same AG are acknowledged with it. Returns the acknowledged event."""
+    now = now or datetime.now(timezone.utc)
+    ag_name = (ag_name or "").strip()
+    if not ag_name or len(ag_name) > MAX_AG_NAME_LEN:
+        raise BridgeError(400, "Invalid ag_name", "ag_name is required (max 128 characters).")
+    wanted = _parse_iso((failover_ts or "").strip())
+    if wanted is None:
+        raise BridgeError(400, "Invalid failover_ts", "failover_ts must be an ISO 8601 UTC timestamp such as 2026-12-30T09:15:02.123Z.")
+    ack_by = re.sub(r"[\x00-\x1f\x7f]", " ", (ack_by or "").strip())[:MAX_ACK_BY_LEN]
+    note = re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", " ", (note or "").strip())[:MAX_ACK_NOTE_LEN]
+    with STATE_LOCK:
+        state = load_failover_state()
+        evs = [e for e in state["events"] if e["ag_name"] == ag_name]
+        if not evs:
+            raise BridgeError(404, "Unknown availability group", f"No failover is recorded for AG {ag_name!r}.")
+        target = None
+        for e in evs:
+            for key in ("failover_ts", "live_detected_ts"):
+                ts = _parse_iso(e.get(key, ""))
+                if ts is not None and abs(ts - wanted) < timedelta(milliseconds=1000):
+                    target = e
+                    break
+            if target:
+                break
+        if target is None:
+            raise BridgeError(404, "Unknown failover", f"No failover of {ag_name} at {_utc_iso(wanted)} is recorded.")
+        target_ts = target["failover_ts"]
+        ack_at = _utc_iso(now)
+        if not target.get("acked"):
+            target.update(acked=True, ack_at=ack_at, ack_by=ack_by, note=note)
+        for e in evs:
+            if e is not target and not e.get("acked") and e["failover_ts"] < target_ts:
+                e.update(acked=True, ack_at=ack_at, ack_by=ack_by,
+                         note="Acknowledged together with the failover at " + target_ts + (": " + note if note else ""))
+        save_failover_state(state)
+        LOG.info("failover of AG %s at %s acknowledged by %s", ag_name, target_ts, ack_by or "(not given)")
+        return dict(target)
+
+
+def _prom_label(value: str) -> str:
+    return str(value).replace("\\", "\\\\").replace("\n", "\\n").replace('"', '\\"')
+
+
+def _prom_num(value: float) -> str:
+    if float(value).is_integer():
+        return str(int(value))
+    return repr(round(float(value), 3))
+
+
+def render_metrics(state: dict, now: datetime, targets: dict | None = None, primaries: dict | None = None) -> str:
+    lines: list[str] = []
+    summaries = ag_summaries(state, now, primaries)
+    samples: dict[str, list[str]] = {name: [] for name in AG_METRICS}
+    for s in summaries:
+        lbl = '{ag_name="' + _prom_label(s["ag_name"]) + '"}'
+        samples["mssql_ag_unacknowledged_failover"].append(lbl + " " + ("1" if s["unacknowledged"] else "0"))
+        samples["mssql_ag_failover_events_total"].append(lbl + " " + str(s["events"]))
+        if s["latest_ts"] is not None:
+            samples["mssql_ag_seconds_since_failover"].append(lbl + " " + _prom_num(max(0.0, s["seconds_since"])))
+            samples["mssql_ag_last_failover_timestamp_seconds"].append(lbl + " " + _prom_num(s["latest_ts"].timestamp()))
+    for target, info in sorted((targets or {}).items()):
+        samples["mssql_ag_failover_poll_up"].append('{target="' + _prom_label(target) + '"} '
+                                                     + ("1" if info.get("ok") else "0"))
+    for name, (kind, help_text) in AG_METRICS.items():
+        lines.append(f"# HELP {name} {help_text}")
+        lines.append(f"# TYPE {name} {kind}")
+        lines.extend(name + s for s in samples[name])
+    return "\n".join(lines) + "\n"
+
+
+def _badge(summary: dict) -> str:
+    if summary["unacknowledged"]:
+        return "<span class=\"badge v\">UNACKNOWLEDGED FAILOVER</span>"
+    if summary["latest"]:
+        return "<span class=\"badge s\">ACKNOWLEDGED</span>"
+    return "<span class=\"badge s\">NO FAILOVER</span>"
+
+
+SECURITY_NOTE_HTML = ("<p class=\"secnote\"><b>Local-only by default.</b> plan-bridge has no built-in login: anyone "
+                      "who can reach it can read plans and deadlock graphs and acknowledge failovers. Keep "
+                      "<code>BIND_HOST=127.0.0.1</code>; to share it with a team, put it behind an authenticating "
+                      "reverse proxy (SSO / OAuth2 proxy with TLS) rather than binding <code>0.0.0.0</code>.</p>")
+
+AG_TEST_SQL = """-- Planned failover test for the lab (run as sysadmin, connected to the SECONDARY you want to promote).
+-- AG_Lab is synchronous-commit, so check it is SYNCHRONIZED first:
+SELECT ag.name, ar.replica_server_name, ars.role_desc, ars.synchronization_health_desc
+FROM sys.dm_hadr_availability_replica_states AS ars
+JOIN sys.availability_replicas AS ar ON ar.replica_id = ars.replica_id
+JOIN sys.availability_groups AS ag ON ag.group_id = ars.group_id;
+
+ALTER AVAILABILITY GROUP [AG_Lab] FAILOVER;   -- on sql2 to move the primary to sql2, on sql1 to fail back
+"""
+
+
+def render_ag_failovers_page(state: dict, now: datetime, cache: dict, flash: str = "") -> str:
+    e = html.escape
+    summaries = ag_summaries(state, now, cache.get("primaries"))
+    cards = []
+    for s in summaries:
+        latest = s["latest"]
+        if latest:
+            when = (e(_fmt_ts(s["latest_ts"])) + " <span class=\"muted\">(" + e(format_ago(s["seconds_since"]))
+                    + " ago)</span>")
+            moved = e(latest.get("old_primary") or "?") + " &rarr; " + e(latest.get("new_primary") or "?")
+            source = e(latest.get("source", ""))
+        else:
+            when, moved, source = "No failover recorded", "&ndash;", "&ndash;"
+        rows = [("Current primary", e(s["current_primary"] or "unknown")), ("Status", _badge(s)),
+                ("Last failover", when), ("Primary moved", moved), ("Source", source),
+                ("Known failovers", str(s["events"]))]
+        if latest and latest.get("acked"):
+            rows.append(("Acknowledged", e(latest.get("ack_at", "")) + " by " + e(latest.get("ack_by") or "(not given)")
+                         + ((" &middot; " + e(latest["note"])) if latest.get("note") else "")))
+        body = "<dl>" + "".join(f"<dt>{k}</dt><dd>{v}</dd>" for k, v in rows) + "</dl>"
+        if s["unacknowledged"]:
+            body += ("<form class=\"ack\" method=\"post\" action=\"/ag-failovers/ack\">"
+                     "<input type=\"hidden\" name=\"ag_name\" value=\"" + e(s["ag_name"], quote=True) + "\">"
+                     "<input type=\"hidden\" name=\"failover_ts\" value=\"" + e(latest["failover_ts"], quote=True) + "\">"
+                     "<label>DBA name <input name=\"ack_by\" maxlength=\"" + str(MAX_ACK_BY_LEN) + "\" placeholder=\"e.g. Richard\"></label>"
+                     "<label>Note <input name=\"note\" maxlength=\"" + str(MAX_ACK_NOTE_LEN) + "\" placeholder=\"e.g. Planned patching failover\"></label>"
+                     "<button class=\"btn danger\" type=\"submit\">Acknowledge Failover</button></form>")
+        cls = "card isvictim" if s["unacknowledged"] else "card"
+        cards.append(f"<div class=\"{cls}\"><h3>{e(s['ag_name'])} {_badge(s)}</h3>{body}</div>")
+    if not cards:
+        cards.append("<div class=\"card\"><p>No availability groups found on " + e(", ".join(sorted(TARGETS)))
+                     + ". Standalone instances have nothing to track.</p></div>")
+    hist = []
+    for ev in sorted(state.get("events", []), key=lambda x: x["failover_ts"], reverse=True):
+        ts = _parse_iso(ev["failover_ts"])
+        status = ("<span class=\"ok\">acked</span>" if ev.get("acked") else "<span class=\"victim\">unacknowledged</span>")
+        hist.append("<tr><td>" + (e(_fmt_ts(ts)) if ts else e(ev["failover_ts"])) + "<br><span class=\"muted\">"
+                    + (e(format_ago((now - ts).total_seconds())) + " ago" if ts else "") + "</span></td><td>"
+                    + e(ev["ag_name"]) + "</td><td>" + e(ev.get("old_primary") or "?") + " &rarr; "
+                    + e(ev.get("new_primary", "")) + "</td><td>" + e(ev.get("previous_state") or "") + "</td><td>"
+                    + e(ev.get("source", "")) + "</td><td>" + status + "</td><td>" + e(ev.get("ack_by", "")) + "</td><td>"
+                    + e(ev.get("ack_at", "")) + "</td><td>" + e(ev.get("note", "")) + "</td></tr>")
+    if not hist:
+        hist.append("<tr><td colspan=\"9\" class=\"muted\">No failovers recorded yet. The current primary of each AG "
+                    "is the baseline; the next change of primary shows up here.</td></tr>")
+    polled = cache.get("polled_at")
+    tgt = "; ".join(f"{t}: {'ok' if i.get('ok') else 'FAILED'} ({', '.join(i.get('notes') or [])})"
+                    for t, i in sorted((cache.get("targets") or {}).items()))
+    flash_html = f"<div class=\"flash\">{e(flash)}</div>" if flash else ""
+    body = ("<header><h1>Always On Failover Tracker</h1><div class=\"nav muted\">"
+            "<a href=\"http://localhost:3000/d/always-on-ag-deep-dive\">Always On dashboard</a>"
+            "<a href=\"http://localhost:3000/d/sql-server-overview\">Overview</a>"
+            "<a href=\"/metrics\">/metrics</a><a href=\"/alerts\">Alert notifications</a><a href=\"/\">Plan Visualizer</a>"
+            "</div></header>" + flash_html
+            + "<div class=\"cards\">" + "".join(cards) + "</div>"
+            "<h2>Failover &amp; Acknowledgement History</h2>"
+            "<table><thead><tr><th>Failover (UTC)</th><th>AG</th><th>Primary moved</th><th>Previous state</th>"
+            "<th>Source</th><th>Status</th><th>Acked by</th><th>Acked at (UTC)</th><th>Note</th></tr></thead><tbody>"
+            + "".join(hist) + "</tbody></table>"
+            "<p class=\"muted\">Last poll: " + (e(_fmt_ts(polled)) if polled else "never") + " &middot; "
+            + e(tgt or "no targets polled") + ". Sources: <code>AlwaysOn_health*.xel</code> "
+            "(<code>availability_replica_state_change</code> to PRIMARY_NORMAL, read from every replica) plus live "
+            "role polling of <code>sys.dm_hadr_availability_replica_states</code> every "
+            + str(int(AG_POLL_SECONDS)) + " s. State is kept in <code>" + e(failover_state_path()) + "</code>.</p>"
+            "<details><summary>Want to test it? Planned failover of AG_Lab</summary><pre>" + e(AG_TEST_SQL)
+            + "</pre></details>" + SECURITY_NOTE_HTML)
+    return _page("Always On Failover Tracker", body)
+
+
+AG_CSS = """
+ .badge{white-space:nowrap}
+ form.ack{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;background:#2d1b1b;border:1px solid #f85149;border-radius:8px;padding:12px;margin-top:10px}
+ form.ack label{display:flex;flex-direction:column;font-size:12px;color:#8b949e;gap:3px}
+ form.ack input{background:#0d1117;color:#e6edf3;border:1px solid #30363d;border-radius:6px;padding:6px 8px;min-width:200px}
+ .btn.danger{background:#da3633;border:0;cursor:pointer;font-size:14px}
+ .flash{background:#12261e;border:1px solid #3fb950;color:#3fb950;border-radius:8px;padding:10px 14px;margin-bottom:14px}
+ .secnote{margin-top:24px;color:#8b949e;font-size:12.5px;border-top:1px solid #2a323c;padding-top:12px}
+"""
+DEADLOCK_CSS += AG_CSS
+
+
+def ag_failover_worker() -> None:  # pragma: no cover - background thread
+    while True:
+        try:
+            poll_ag_failovers(max_age=0)
+        except Exception:
+            LOG.exception("Always On failover poll failed")
+        time.sleep(AG_POLL_SECONDS)
+
+
+def same_origin_ok(headers) -> bool:
+    """Reject cross-site form posts (CSRF): a browser always sends Origin and/or
+    Sec-Fetch-Site on POST; curl and scripts send neither."""
+    if (headers.get("Sec-Fetch-Site") or "").lower() == "cross-site":
+        return False
+    origin = headers.get("Origin")
+    if origin is None:
+        return True
+    if origin == "null":
+        return False
+    return urlsplit(origin).netloc.lower() == (headers.get("Host") or "").lower()
+
+
+def parse_ack_body(content_type: str, raw: bytes) -> dict:
+    ctype = (content_type or "").split(";", 1)[0].strip().lower()
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        raise BridgeError(400, "Invalid body", "The body must be UTF-8.")
+    if ctype == "application/json":
+        try:
+            data = json.loads(text)
+        except ValueError:
+            raise BridgeError(400, "Invalid JSON", "The body is not valid JSON.")
+        if not isinstance(data, dict):
+            raise BridgeError(400, "Invalid JSON", "Expected a JSON object.")
+        return {k: str(data.get(k) or "") for k in ("ag_name", "failover_ts", "ack_by", "note")}
+    if ctype in ("application/x-www-form-urlencoded", ""):
+        form = parse_qs(text, keep_blank_values=True)
+        return {k: (form.get(k) or [""])[0] for k in ("ag_name", "failover_ts", "ack_by", "note")}
+    raise BridgeError(415, "Unsupported content type", "Send application/x-www-form-urlencoded or application/json.")
+
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "plan-bridge/1.0"
 
@@ -1136,7 +1826,8 @@ class Handler(BaseHTTPRequestHandler):
                     "targets": sorted(TARGETS),
                     "password_configured": bool(SQL_PASSWORD),
                     "endpoints": ["/", "/plan", "/live-plan", "/deadlock", "/deadlock/download", "/alerts",
-                                  "POST /alerts/webhook"],
+                                  "POST /alerts/webhook", "/ag-failovers", "POST /ag-failovers/ack", "/metrics"],
+                    "data_dir": data_dir(),
                 }))
             elif path == "/":
                 self.send_body(200, "text/html; charset=utf-8", load_visualizer())
@@ -1150,6 +1841,20 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_body(200, "text/html; charset=utf-8", render_live_plan_page(info))
             elif path == "/alerts":
                 self.send_body(200, "text/html; charset=utf-8", render_alerts_page())
+            elif path == "/ag-failovers":
+                cache = poll_ag_failovers(max_age=AG_POLL_SECONDS)
+                flash = "Failover acknowledged." if "acked=1" in (url.query or "") else ""
+                with STATE_LOCK:
+                    state = load_failover_state()
+                self.send_body(200, "text/html; charset=utf-8",
+                               render_ag_failovers_page(state, datetime.now(timezone.utc), cache, flash))
+            elif path == "/metrics":
+                cache = poll_ag_failovers(max_age=AG_METRICS_MAX_AGE)
+                with STATE_LOCK:
+                    state = load_failover_state()
+                self.send_body(200, "text/plain; version=0.0.4; charset=utf-8",
+                               render_metrics(state, datetime.now(timezone.utc), cache.get("targets"),
+                                              cache.get("primaries")))
             elif path in ("/deadlock", "/deadlock/download"):
                 target, wanted, ts_text = parse_deadlock_request(url.query)
                 events, notes = fetch_deadlocks(target)
@@ -1176,9 +1881,12 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):  # noqa: N802
         url = urlsplit(self.path)
         path = url.path.rstrip("/") or "/"
+        if path == "/ag-failovers/ack":
+            self.handle_ack()
+            return
         try:
             if path != "/alerts/webhook":
-                raise BridgeError(404, "Not found", "Only POST /alerts/webhook is accepted.")
+                raise BridgeError(404, "Not found", "Only POST /alerts/webhook and POST /ag-failovers/ack are accepted.")
             length = int(self.headers.get("Content-Length") or 0)
             if length <= 0 or length > MAX_WEBHOOK_BYTES:
                 raise BridgeError(413 if length > 0 else 400, "Invalid body size",
@@ -1193,10 +1901,40 @@ class Handler(BaseHTTPRequestHandler):
             self.send_body(err.status, "application/json", json.dumps({"status": "error", "error": err.title,
                                                                          "detail": err.detail}))
 
-    def send_body(self, status: int, content_type: str, body: str, download_name: str | None = None):
+    def handle_ack(self):
+        wants_json = ("application/json" in (self.headers.get("Accept") or "")
+                      or (self.headers.get("Content-Type") or "").lower().startswith("application/json"))
+        try:
+            if not same_origin_ok(self.headers):
+                raise BridgeError(403, "Cross-site request refused",
+                                  "Acknowledge failovers from the plan-bridge page itself.")
+            length = int(self.headers.get("Content-Length") or 0)
+            if length <= 0 or length > MAX_ACK_BODY_BYTES:
+                raise BridgeError(413 if length > 0 else 400, "Invalid body size",
+                                  f"Body must be 1..{MAX_ACK_BODY_BYTES} bytes.")
+            fields = parse_ack_body(self.headers.get("Content-Type") or "", self.rfile.read(length))
+            event = acknowledge_failover(fields["ag_name"], fields["failover_ts"], fields["ack_by"], fields["note"])
+            if wants_json:
+                self.send_body(200, "application/json", json.dumps({"status": "ok", "event": event}))
+            else:
+                self.send_body(303, "text/plain; charset=utf-8", "See /ag-failovers\n",
+                               extra_headers={"Location": "/ag-failovers?acked=1"})
+        except (BridgeError, ValueError) as err:
+            if not isinstance(err, BridgeError):
+                err = BridgeError(400, "Invalid request", "Content-Length must be a number.")
+            if wants_json:
+                self.send_body(err.status, "application/json", json.dumps({"status": "error", "error": err.title,
+                                                                             "detail": err.detail}))
+            else:
+                self.send_body(err.status, "text/html; charset=utf-8", render_error(err.title, err.detail))
+
+    def send_body(self, status: int, content_type: str, body: str, download_name: str | None = None,
+                  extra_headers: dict | None = None):
         data = body.encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", content_type)
+        for key, value in (extra_headers or {}).items():
+            self.send_header(key, value)
         if download_name:
             safe = re.sub(r"[^A-Za-z0-9._-]", "", download_name) or "download"
             self.send_header("Content-Disposition", 'attachment; filename="' + safe + '"')
@@ -1218,6 +1956,13 @@ def main() -> int:
     if not os.path.isfile(STATIC_FILE):
         LOG.error("missing %s", STATIC_FILE)
         return 1
+    try:
+        os.makedirs(data_dir(), exist_ok=True)
+        if not os.access(data_dir(), os.W_OK):
+            LOG.error("%s is not writable; failover acknowledgements cannot be saved", data_dir())
+    except OSError as exc:
+        LOG.error("cannot create %s: %s", data_dir(), exc)
+    threading.Thread(target=ag_failover_worker, name="ag-failover-poll", daemon=True).start()
     server = ThreadingHTTPServer(("0.0.0.0", LISTEN_PORT), Handler)
     LOG.info("plan-bridge listening on port %d; targets: %s", LISTEN_PORT, ", ".join(sorted(TARGETS)))
     try:

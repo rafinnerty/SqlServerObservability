@@ -1,5 +1,10 @@
 # SQL Server observability stack: sql_exporter -> Prometheus -> Grafana,
-# plus plan-bridge, which opens Query Store plans in plan_visualizer_v4.html.
+# plus plan-bridge, which opens Query Store plans in plan_visualizer_v4.html, analyses
+# deadlocks and tracks acknowledgeable Always On failovers.
+#
+# SECURITY: plan-bridge has no built-in authentication. Every port is published on
+# BIND_HOST (default 127.0.0.1, this machine only). Put an authenticating reverse proxy
+# in front before exposing anything beyond localhost; do not just bind 0.0.0.0.
 # Start from this folder:  docker compose up -d --build
 #
 # Image versions are pinned to the exact versions tested on the lab (Dec 2026);
@@ -71,8 +76,17 @@ services:
     restart: unless-stopped
     env_file:
       - .env
+    environment:
+      # Inside the container plan-bridge always listens on 8080; PLAN_BRIDGE_PORT in
+      # .env only changes the published host port below.
+      PLAN_BRIDGE_LISTEN_PORT: "8080"
+      PLAN_BRIDGE_DATA_DIR: /data
+    # No built-in login: keep BIND_HOST=127.0.0.1 or put an authenticating reverse proxy in front.
     ports:
       - "${BIND_HOST:-127.0.0.1}:${PLAN_BRIDGE_PORT:-8080}:8080"
+    volumes:
+      # Always On failover events and acknowledgements (failovers.json) survive rebuilds.
+      - plan_bridge_data:/data
     networks:
       - monitoring
 
@@ -83,3 +97,4 @@ networks:
 volumes:
   prometheus-data:
   grafana-data:
+  plan_bridge_data:

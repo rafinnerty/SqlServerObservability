@@ -4,12 +4,14 @@
 Checks Grafana dashboards, the top navigation bar, Grafana alerting provisioning,
 datasource provisioning, sql_exporter collectors, Docker Compose image pinning,
 and that every mssql_* metric used by a dashboard or alert rule is actually
-produced by a collector. Exit code 1 on any failure.
+produced by a collector or by plan-bridge (AG_METRICS in plan-bridge/app.py), plus
+the Always On failover tracking wiring. Exit code 1 on any failure.
 
     pip install pyyaml && python tools/ci/validate_repo.py
 """
 from __future__ import annotations
 
+import ast
 import glob
 import json
 import os
@@ -74,6 +76,28 @@ def check_collectors() -> set[str]:
     for c in sorted(unused):
         err(f"sql_exporter/sql_exporter.yml: collector {c} is defined but not used by any job")
     return metrics
+
+
+# ------------------------------------------------------------------ plan-bridge metrics
+def plan_bridge_metrics() -> set[str]:
+    """Metric names plan-bridge serves on /metrics (the AG_METRICS dict in app.py)."""
+    path = os.path.join(ROOT, "plan-bridge", "app.py")
+    with open(path, encoding="utf-8") as fh:
+        tree = ast.parse(fh.read(), path)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and any(getattr(t, "id", None) == "AG_METRICS" for t in node.targets):
+            names = set()
+            for key, value in zip(node.value.keys, node.value.values):
+                name = ast.literal_eval(key)
+                kind = ast.literal_eval(value)[0]
+                if not METRIC_RE.fullmatch(name):
+                    err(f"plan-bridge/app.py: AG_METRICS name {name!r} is not an mssql_* metric name")
+                if kind not in ("gauge", "counter"):
+                    err(f"plan-bridge/app.py: AG_METRICS {name} has type {kind}")
+                names.add(name)
+            return names
+    err("plan-bridge/app.py: AG_METRICS not found")
+    return set()
 
 
 # ------------------------------------------------------------------ dashboards
@@ -196,8 +220,8 @@ def check_alerting(metrics: set[str]) -> None:
                 err(f"alert rule {uid}: missing severity label")
             if not (r.get("annotations") or {}).get("summary"):
                 err(f"alert rule {uid}: missing summary annotation")
-    if count < 8:
-        err(f"expected at least 8 alert rules, found {count}")
+    if count < 11:
+        err(f"expected at least 11 alert rules, found {count}")
     receivers = {cp.get("name") for cp in cps_doc.get("contactPoints") or []}
     for cp in cps_doc.get("contactPoints") or []:
         for rcv in cp.get("receivers") or []:
@@ -262,6 +286,55 @@ def check_deadlock_visibility(metrics: set[str]) -> None:
                 err(f"{rel(path)}: Recent Deadlocks should deduplicate ring_buffer and .xel rows")
 
 
+# ------------------------------------------------------------------ Always On failover tracking
+def check_failover_tracking(collector_metrics: set[str], bridge_metrics: set[str]) -> None:
+    link = "http://localhost:8080/ag-failovers"
+    for name in ("mssql_ag_unacknowledged_failover", "mssql_ag_seconds_since_failover",
+                 "mssql_ag_last_failover_timestamp_seconds", "mssql_ag_failover_events_total"):
+        if name not in bridge_metrics:
+            err(f"plan-bridge/app.py: AG_METRICS is missing {name}")
+    for name in bridge_metrics & collector_metrics:
+        err(f"metric {name} is produced by both a collector and plan-bridge")
+    prom = load_yaml(os.path.join(ROOT, "prometheus", "prometheus.yml"))
+    jobs = {j.get("job_name"): j for j in prom.get("scrape_configs") or []}
+    pb = jobs.get("plan_bridge")
+    targets = [t for sc in (pb or {}).get("static_configs") or [] for t in sc.get("targets") or []]
+    if not pb or "plan-bridge:8080" not in targets:
+        err("prometheus/prometheus.yml: missing plan_bridge scrape job for plan-bridge:8080")
+    compose = load_yaml(os.path.join(ROOT, "docker-compose.yml"))
+    svc = (compose.get("services") or {}).get("plan-bridge") or {}
+    if "plan_bridge_data:/data" not in (svc.get("volumes") or []) or "plan_bridge_data" not in (compose.get("volumes") or {}):
+        err("docker-compose.yml: plan-bridge needs the plan_bridge_data:/data named volume")
+    ports = " ".join(svc.get("ports") or [])
+    if "BIND_HOST:-127.0.0.1" not in ports:
+        err("docker-compose.yml: plan-bridge must publish on BIND_HOST (default 127.0.0.1); it has no built-in login")
+    rules = load_yaml(os.path.join(ROOT, "grafana", "provisioning", "alerting", "alert-rules.yml"))
+    found = [r for g in rules.get("groups") or [] for r in g.get("rules") or [] if r.get("uid") == "sqlobs-ag-failover-unacked"]
+    if not found:
+        err("alert-rules.yml: missing rule sqlobs-ag-failover-unacked")
+    elif link not in json.dumps(found[0].get("annotations") or {}):
+        err("alert-rules.yml: sqlobs-ag-failover-unacked should link to " + link)
+    for uid in ("sql-server-overview", "always-on-ag-deep-dive"):
+        path = os.path.join(ROOT, "grafana", "dashboards", uid + ".json")
+        with open(path, encoding="utf-8") as fh:
+            d = json.load(fh)
+        titles = {p.get("title"): p for p in iter_panels(d.get("panels"))}
+        for title, metric in (("AG Failover Status", "mssql_ag_unacknowledged_failover"),
+                              ("Last AG Failover", "mssql_ag_seconds_since_failover")):
+            p = titles.get(title)
+            if p is None:
+                err(f"{rel(path)}: missing '{title}' panel")
+                continue
+            if metric not in json.dumps(p.get("targets")) or link not in json.dumps(p):
+                err(f"{rel(path)}: '{title}' should query {metric} and link to {link}")
+        if not any(l.get("url") == link for l in d.get("links") or []):
+            err(f"{rel(path)}: top navigation is missing the Failovers link")
+    with open(os.path.join(ROOT, "README.md"), encoding="utf-8") as fh:
+        head = fh.read()[:4000]
+    if "no built-in authentication" not in head or "BIND_HOST=127.0.0.1" not in head:
+        err("README.md: the opening blurb must state that plan-bridge has no built-in authentication and binds to BIND_HOST=127.0.0.1")
+
+
 # ------------------------------------------------------------------ compose & datasources
 def check_compose() -> None:
     doc = load_yaml(os.path.join(ROOT, "docker-compose.yml"))
@@ -288,10 +361,13 @@ def check_compose() -> None:
 
 
 def main() -> int:
-    metrics = check_collectors()
+    collector_metrics = check_collectors()
+    bridge_metrics = plan_bridge_metrics()
+    metrics = collector_metrics | bridge_metrics
     check_dashboards(metrics)
     check_alerting(metrics)
     check_deadlock_visibility(metrics)
+    check_failover_tracking(collector_metrics, bridge_metrics)
     check_compose()
     if ERRORS:
         print(f"{len(ERRORS)} problem(s):")

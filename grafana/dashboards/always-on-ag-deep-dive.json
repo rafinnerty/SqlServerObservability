@@ -142,6 +142,18 @@
       "tooltip": "plan-bridge: plan_visualizer_v4.html",
       "asDropdown": false,
       "tags": []
+    },
+    {
+      "title": "Failovers",
+      "type": "link",
+      "url": "http://localhost:8080/ag-failovers",
+      "icon": "external link",
+      "keepTime": false,
+      "includeVars": false,
+      "targetBlank": true,
+      "tooltip": "plan-bridge: Always On failover tracker (acknowledge failovers here)",
+      "asDropdown": false,
+      "tags": []
     }
   ],
   "annotations": {
@@ -516,13 +528,212 @@
       }
     },
     {
+      "id": 17,
+      "type": "stat",
+      "title": "AG Failover Status",
+      "description": "mssql_ag_unacknowledged_failover from plan-bridge: 1 = the latest failover of the AG has not been acknowledged. Click to open the failover tracker and acknowledge it. Failovers are detected from AlwaysOn_health*.xel and live replica-role polling.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 5,
+        "w": 12,
+        "h": 4
+      },
+      "links": [
+        {
+          "title": "Acknowledge failovers / history (plan-bridge)",
+          "url": "http://localhost:8080/ag-failovers",
+          "targetBlank": true
+        }
+      ],
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "max by (ag_name) (mssql_ag_unacknowledged_failover)",
+          "legendFormat": "{{ag_name}}",
+          "instant": true,
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "No AG data from plan-bridge",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "OK",
+                  "color": "green",
+                  "index": 0
+                },
+                "1": {
+                  "text": "UNACKED FAILOVER",
+                  "color": "red",
+                  "index": 1
+                }
+              }
+            },
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "n/a",
+                  "color": "text"
+                }
+              }
+            }
+          ],
+          "links": [
+            {
+              "title": "Acknowledge in plan-bridge",
+              "url": "http://localhost:8080/ag-failovers",
+              "targetBlank": true
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "auto",
+        "justifyMode": "auto",
+        "wideLayout": true,
+        "showPercentChange": false
+      }
+    },
+    {
+      "id": 18,
+      "type": "stat",
+      "title": "Last AG Failover",
+      "description": "How long ago the latest known failover of each availability group happened (mssql_ag_seconds_since_failover from plan-bridge). Red within the last hour, orange within 24 hours. Click for the full failover and acknowledgement history.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 5,
+        "w": 12,
+        "h": 4
+      },
+      "links": [
+        {
+          "title": "Failover history (plan-bridge)",
+          "url": "http://localhost:8080/ag-failovers",
+          "targetBlank": true
+        }
+      ],
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "min by (ag_name) (mssql_ag_seconds_since_failover)",
+          "legendFormat": "{{ag_name}}",
+          "instant": true,
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "dtdurations",
+          "decimals": 0,
+          "noValue": "No failover recorded",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 3600
+              },
+              {
+                "color": "green",
+                "value": 86400
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "links": [
+            {
+              "title": "Failover history in plan-bridge",
+              "url": "http://localhost:8080/ag-failovers",
+              "targetBlank": true
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "auto",
+        "justifyMode": "auto",
+        "wideLayout": true,
+        "showPercentChange": false
+      }
+    },
+    {
       "id": 5,
       "type": "row",
       "title": "Database Sync State, Failover Readiness, RTO & RPO",
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 5,
+        "y": 9,
         "w": 24,
         "h": 1
       },
@@ -539,7 +750,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 6,
+        "y": 10,
         "w": 8,
         "h": 4
       },
@@ -645,7 +856,7 @@
       },
       "gridPos": {
         "x": 8,
-        "y": 6,
+        "y": 10,
         "w": 8,
         "h": 4
       },
@@ -740,7 +951,7 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 6,
+        "y": 10,
         "w": 8,
         "h": 4
       },
@@ -835,7 +1046,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 10,
+        "y": 14,
         "w": 12,
         "h": 4
       },
@@ -930,7 +1141,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 10,
+        "y": 14,
         "w": 12,
         "h": 4
       },
@@ -1015,7 +1226,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 14,
+        "y": 18,
         "w": 12,
         "h": 8
       },
@@ -1104,7 +1315,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 14,
+        "y": 18,
         "w": 12,
         "h": 8
       },
@@ -1193,7 +1404,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 22,
+        "y": 26,
         "w": 24,
         "h": 7
       },
@@ -1278,7 +1489,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 29,
+        "y": 33,
         "w": 24,
         "h": 1
       },
@@ -1295,7 +1506,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 30,
+        "y": 34,
         "w": 24,
         "h": 6
       },
@@ -1454,7 +1665,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 36,
+        "y": 40,
         "w": 24,
         "h": 8
       },

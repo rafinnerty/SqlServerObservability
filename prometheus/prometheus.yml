@@ -16,3 +16,13 @@ scrape_configs:
     scrape_timeout: 10s
     static_configs:
       - targets: ["sql_exporter:9399"]
+
+  # plan-bridge: Always On failover tracking (mssql_ag_unacknowledged_failover,
+  # mssql_ag_seconds_since_failover, ...). Served from plan-bridge's cached poll,
+  # so a scrape never waits on SQL Server.
+  - job_name: plan_bridge
+    metrics_path: /metrics
+    scrape_interval: 15s
+    scrape_timeout: 10s
+    static_configs:
+      - targets: ["plan-bridge:8080"]
