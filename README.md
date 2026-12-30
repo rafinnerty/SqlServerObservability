@@ -17,7 +17,7 @@ Built and tested against a Hyper-V SQL Server 2025 lab: **sql1** and **sql2** in
 
 **This whole project was built jointly by Richard Armstrong-Finnerty and Grok Bot.** We worked together on the architecture, collectors, dashboards, plan-bridge, Deadlock Analyzer, live testing on sql1 and sql2, and CI. See [Contributors](#contributors).
 
-![Live Activity & Memory Grants](docs/screenshots/02-live-activity.png)
+![SQL Server Observability Stack showcase](docs/screenshots/showcase.gif)
 
 ## Dashboard tabs
 
