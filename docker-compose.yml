@@ -18,7 +18,7 @@ services:
     env_file:
       - .env
     ports:
-      - "9399:9399"
+      - "127.0.0.1:9399:9399"
     volumes:
       - ./sql_exporter:/etc/sql_exporter:ro
     networks:
@@ -33,7 +33,7 @@ services:
       - --storage.tsdb.path=/prometheus
       - --storage.tsdb.retention.time=30d
     ports:
-      - "9090:9090"
+      - "127.0.0.1:9090:9090"
     volumes:
       - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus-data:/prometheus
@@ -54,7 +54,7 @@ services:
       # env_file already loads it from .env; listed here so the dependency is visible.
       SQL_EXPORTER_PASSWORD: "${SQL_EXPORTER_PASSWORD}"
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     volumes:
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
       - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
@@ -72,7 +72,7 @@ services:
     env_file:
       - .env
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     networks:
       - monitoring
 
