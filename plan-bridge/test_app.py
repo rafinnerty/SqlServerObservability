@@ -409,6 +409,17 @@ class FailoverAckAndMetricsTests(FailoverTestBase):
         self.assertFalse(app.same_origin_ok({"Origin": "null", "Host": "localhost:8080"}))
         self.assertFalse(app.same_origin_ok({"Sec-Fetch-Site": "cross-site"}))
 
+    def test_null_origin_allowed_for_same_origin_fetch(self):
+        self.assertTrue(app.same_origin_ok({"Origin": "null", "Host": "localhost:8080",
+                                            "Sec-Fetch-Site": "same-origin"}))
+
+    def test_null_origin_rejected_without_same_origin_fetch(self):
+        self.assertFalse(app.same_origin_ok({"Origin": "null", "Host": "localhost:8080"}))
+        for fetch_site in ("cross-site", "same-site", "none"):
+            with self.subTest(fetch_site=fetch_site):
+                self.assertFalse(app.same_origin_ok({"Origin": "null", "Host": "localhost:8080",
+                                                     "Sec-Fetch-Site": fetch_site}))
+
 
 class FailoverRouteTests(FailoverTestBase):
     @classmethod
@@ -444,6 +455,35 @@ class FailoverRouteTests(FailoverTestBase):
                 return resp.status, dict(resp.headers), resp.read().decode()
         except urllib.error.HTTPError as exc:
             return exc.code, dict(exc.headers), exc.read().decode()
+
+    def test_failover_page_referrer_policy(self):
+        status, headers, _ = self.request("/ag-failovers")
+        self.assertEqual(status, 200)
+        self.assertEqual(headers.get("Referrer-Policy"), "same-origin")
+
+    def test_form_ack_with_null_origin_requires_same_origin_fetch(self):
+        self.request("/ag-failovers")
+        self.primary = "SQL2"
+        app.AG_CACHE["polled_mono"] = None
+        self.request("/ag-failovers")
+        ts = app.load_failover_state()["events"][0]["failover_ts"]
+        form = urllib.parse.urlencode({"ag_name": "AG_Lab", "failover_ts": ts}).encode()
+        headers = {"Content-Type": "application/x-www-form-urlencoded", "Origin": "null"}
+        for fetch_site in (None, "cross-site"):
+            rejected = dict(headers)
+            if fetch_site is not None:
+                rejected["Sec-Fetch-Site"] = fetch_site
+            with self.subTest(fetch_site=fetch_site):
+                status, _, _ = self.request("/ag-failovers/ack", form, rejected)
+                self.assertEqual(status, 403)
+                self.assertIn('mssql_ag_unacknowledged_failover{ag_name="AG_Lab"} 1',
+                              self.request("/metrics")[2])
+        status, response_headers, _ = self.request(
+            "/ag-failovers/ack", form, {**headers, "Sec-Fetch-Site": "same-origin"})
+        self.assertEqual(status, 303)
+        self.assertEqual(response_headers["Location"], "/ag-failovers?acked=1")
+        self.assertIn('mssql_ag_unacknowledged_failover{ag_name="AG_Lab"} 0',
+                      self.request("/metrics")[2])
 
     def test_page_metrics_and_ack_roundtrip(self):
         status, headers, body = self.request("/ag-failovers")

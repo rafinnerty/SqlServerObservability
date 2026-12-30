@@ -1782,13 +1782,14 @@ def ag_failover_worker() -> None:  # pragma: no cover - background thread
 def same_origin_ok(headers) -> bool:
     """Reject cross-site form posts (CSRF): a browser always sends Origin and/or
     Sec-Fetch-Site on POST; curl and scripts send neither."""
-    if (headers.get("Sec-Fetch-Site") or "").lower() == "cross-site":
+    fetch_site = (headers.get("Sec-Fetch-Site") or "").lower()
+    if fetch_site == "cross-site":
         return False
     origin = headers.get("Origin")
     if origin is None:
         return True
     if origin == "null":
-        return False
+        return fetch_site == "same-origin"
     return urlsplit(origin).netloc.lower() == (headers.get("Host") or "").lower()
 
 
@@ -1941,7 +1942,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Referrer-Policy", "same-origin")
         self.end_headers()
         self.wfile.write(data)
 
