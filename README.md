@@ -7,6 +7,8 @@ A Docker Compose monitoring stack for SQL Server built for DBAs: **sql_exporter 
 
 Built and tested against a Hyper-V SQL Server 2025 lab: **sql1** and **sql2** in Always On availability group `AG_Lab`.
 
+**This whole project was built jointly by Richard Armstrong-Finnerty and Grok Bot.** We worked together on the architecture, collectors, dashboards, plan-bridge, Deadlock Analyzer, live testing on sql1 and sql2, and CI. See [Contributors](#contributors).
+
 ![Live Activity & Memory Grants](docs/screenshots/02-live-activity.png)
 
 ## Dashboard tabs
@@ -53,7 +55,7 @@ Every dashboard has the same top tab bar: **Overview · Live Activity · Query S
                                        └─ /alerts  <── Grafana alert webhook (default contact point)
 ```
 
-| Component | Image (pinned) | Port | Role |
+| Component | Image (pinned) | Default port | Role |
 | --- | --- | --- | --- |
 | sql_exporter | `burningalchemist/sql_exporter:0.25.1` | 9399 | Runs the DMV queries against sql1 and sql2 and exposes Prometheus metrics |
 | Prometheus | `prom/prometheus:v3.17.0` | 9090 | Scrapes sql_exporter every 15 s and keeps 30 days |
@@ -105,6 +107,31 @@ tools/capture-screenshots.ps1          regenerates docs/screenshots with headles
 5. **Open it**: Grafana at http://localhost:3000 (folder **SQL Server**), Prometheus at http://localhost:9090/targets, raw metrics at http://localhost:9399/metrics, plan-bridge at http://localhost:8080/health.
 
 After changing collectors or provisioning files, run `docker compose restart sql_exporter grafana`. Both read their config at startup, and dashboards reload by themselves every 30 s.
+
+### Bind address and ports
+
+These five settings are optional. Add or edit them in `.env` (copied from [.env.example](.env.example)); if a setting is missing or empty, Docker Compose uses its default. Existing `.env` files keep working without any changes.
+
+| Variable | Default | What it controls |
+| --- | --- | --- |
+| `BIND_HOST` | `127.0.0.1` | Host IP address on which all four services are published |
+| `SQL_EXPORTER_PORT` | `9399` | Host port for sql_exporter metrics |
+| `PROMETHEUS_PORT` | `9090` | Host port for the Prometheus web UI and API |
+| `GRAFANA_PORT` | `3000` | Host port for Grafana |
+| `PLAN_BRIDGE_PORT` | `8080` | Host port for plan-bridge (plans, Deadlock Analyzer and alerts) |
+
+For example, if another application already uses Grafana's default port, set this in `.env`:
+
+```dotenv
+BIND_HOST=127.0.0.1
+GRAFANA_PORT=3001
+```
+
+Then run `docker compose up -d` to apply the change and open Grafana at http://localhost:3001. Only the published host ports change; the containers still communicate with each other on their original internal ports.
+
+**Keep `BIND_HOST=127.0.0.1` unless you have a specific reason to change it.** It makes the services reachable only from the machine running Docker. plan-bridge has no authentication, and it can expose SQL queries, execution plans and deadlock details to anyone who can reach it. Setting `BIND_HOST=0.0.0.0` publishes all four services on every network interface; only do that behind a firewall or an authenticating reverse proxy.
+
+Grafana dashboard data links and the Plan Visualizer tab point to plan-bridge at `http://localhost:8080` by default. If you change `PLAN_BRIDGE_PORT`, or open Grafana from another machine, update the `http://localhost:8080` links in `grafana/dashboards/*.json` yourself to match.
 
 ## Alerting
 
@@ -190,6 +217,15 @@ It runs every dashboard query through Grafana's `/api/ds/query` on sql1 and sql2
 - **Backups on AG secondaries.** Backup history lives in the `msdb` of the replica that took the backup, so judge AG databases on the primary.
 - **Resets on restart.** Wait stats, index usage, operational and missing-index DMVs all reset when SQL Server restarts, which is why the Index & Stats tab shows the uptime banner.
 - **Failed logins** come from the `dba_observability_audit` ring buffer (error 18456 / 18452 with client host and app). `system_health` only captures severity 20+.
+
+## Contributors
+
+- **Richard Armstrong-Finnerty** ([rafinnerty](https://github.com/rafinnerty))
+- **Grok Bot**
+
+Richard Armstrong-Finnerty and Grok Bot built this entire stack together. That includes the architecture, the sql_exporter collectors and monitoring permissions, the Grafana dashboards and alerts, plan-bridge and the Deadlock Analyzer, live testing against sql1 and sql2 in the Hyper-V lab, and the CI checks. Richard's monitoring requirements and lab testing drove the work, and we designed, wrote, fixed and tested the stack together along the way.
+
+The plan visualizer itself, `plan_visualizer_v4.html`, comes from Richard's earlier [dbaStuff](https://github.com/rafinnerty/dbaStuff) project.
 
 ## License
 
