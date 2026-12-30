@@ -45,7 +45,7 @@ defaults:
   encrypt: true
   trust_server_certificate: true   # lab: self-signed certificates. Production: false + CA bundle.
   host_exporter:
-    enabled: false
+    enabled: false   # set true only after windows_exporter / node_exporter is installed on the host
     type: windows
 
 targets:
@@ -53,7 +53,7 @@ targets:
     host: 10.0.0.11
     port: 1433
     host_exporter:
-      enabled: false   # true once windows_exporter is listening on 10.0.0.11:9182
+      enabled: true    # set false if windows_exporter is not installed on this host yet
       type: windows
       port: 9182
 
@@ -61,6 +61,6 @@ targets:
     host: 10.0.0.12
     port: 1433
     host_exporter:
-      enabled: false
+      enabled: true    # set false if windows_exporter is not installed on this host yet
       type: windows
       port: 9182

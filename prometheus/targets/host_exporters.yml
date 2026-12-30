@@ -2,4 +2,13 @@
 # Prometheus file_sd targets for the host_os job (windows_exporter / node_exporter).
 # Enable host_exporter on a target in targets.yml to add it here. Prometheus re-reads
 # this file automatically; no restart needed.
-[]
+- targets: ['10.0.0.11:9182']
+  labels:
+    target: 'sql1'
+    os: 'windows'
+    exporter: 'windows_exporter'
+- targets: ['10.0.0.12:9182']
+  labels:
+    target: 'sql2'
+    os: 'windows'
+    exporter: 'windows_exporter'

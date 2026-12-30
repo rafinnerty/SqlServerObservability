@@ -178,10 +178,23 @@ If policy forbids SQL logins:
 The **Host OS** dashboard (CPU, memory, disk free / latency / busy / queue, network, uptime) works with both
 exporters; its queries use `or` to combine the Windows and Linux metric names.
 
+windows_exporter 0.30 and later (0.32 included) renamed several metrics and dropped the old `cs` collector:
+for example `windows_cs_physical_memory_bytes` became `windows_memory_physical_total_bytes`, `windows_os_physical_memory_free_bytes` became
+`windows_memory_physical_free_bytes`, CPU time is `windows_cpu_time_seconds_total` instead of `windows_cpu_time_total`, and uptime comes from
+`windows_system_boot_time_timestamp`. The Host OS dashboard queries both the older and the newer windows_exporter names, as well as
+the Linux `node_exporter` names, so the same dashboard works across all of them. Do not list `cs` in `ENABLED_COLLECTORS` for 0.30+:
+the service exits at startup with `unknown collector cs`. The memory metrics now come from the `memory` collector.
+
 **Windows** ([windows_exporter](https://github.com/prometheus-community/windows_exporter)), on each SQL Server host:
 ```powershell
-# Download the latest windows_exporter-<version>-amd64.msi from the GitHub releases page, then:
-msiexec /i windows_exporter-<version>-amd64.msi ENABLED_COLLECTORS="cpu,cs,logical_disk,memory,net,os,system" LISTEN_PORT=9182
+# One shot, in an Administrator PowerShell: download the latest windows_exporter amd64 MSI and install it
+$rel = Invoke-RestMethod "https://api.github.com/repos/prometheus-community/windows_exporter/releases/latest"
+$asset = $rel.assets | Where-Object { $_.name -like "windows_exporter-*-amd64.msi" } | Select-Object -First 1
+New-Item -ItemType Directory -Path C:\Temp -Force | Out-Null
+$msi = "C:\Temp\$($asset.name)"
+Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $msi
+Start-Process msiexec.exe -Wait -ArgumentList @("/i", "`"$msi`"", "/qn", 'ENABLED_COLLECTORS="cpu,logical_disk,memory,net,os,system"', "LISTEN_PORT=9182")
+# Or, if you already downloaded the MSI: msiexec /i windows_exporter-<version>-amd64.msi ENABLED_COLLECTORS="cpu,logical_disk,memory,net,os,system" LISTEN_PORT=9182
 # Allow only the Docker host to scrape it:
 New-NetFirewallRule -DisplayName "windows_exporter (Prometheus)" -Direction Inbound -Protocol TCP -LocalPort 9182 -RemoteAddress <docker-host-ip> -Action Allow
 ```
@@ -194,7 +207,9 @@ sudo ufw allow from <docker-host-ip> to any port 9100 proto tcp
 
 Then set `host_exporter: enabled: true` (and `type: windows` / `linux`) for that server in
 `targets.yml` and run `render_targets.py`. Prometheus re-reads `prometheus/targets/host_exporters.yml`
-within a minute; no restart needed. Until then the dashboard shows how to enable it.
+within a minute; no restart needed. Until then the dashboard shows how to enable it. If you have not
+installed windows_exporter or node_exporter on a server yet, leave `host_exporter.enabled: false` for it in `targets.yml`;
+otherwise Prometheus reports that target as down.
 
 ## Alert routing
 
