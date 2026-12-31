@@ -1040,8 +1040,8 @@ class ActiveAlertsMetricTests(unittest.TestCase):
         card = panels["Active Alerts"]
         self.assertIn("mssql_active_alerts", json.dumps(card["targets"]))
         self.assertEqual(card["options"]["colorMode"], "background")
-        self.assertEqual([panels[t]["gridPos"]["w"] for t in ("AG Failover Status", "Last AG Failover", "Active Alerts")],
-                         [8, 8, 8])
+        self.assertEqual([panels[t]["gridPos"]["w"] for t in ("AG Failover Status", "Last AG Failover", "Active Alerts", "Long-Running Jobs")],
+                         [6, 6, 6, 6])
         urls = {l["url"] for l in card["links"]}
         self.assertTrue(any(u.endswith("/alerts") for u in urls))
         self.assertTrue(any(u.endswith("/alerts/config") for u in urls))

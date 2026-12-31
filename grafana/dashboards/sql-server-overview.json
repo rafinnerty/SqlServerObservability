@@ -513,10 +513,10 @@
         "uid": "prometheus"
       },
       "gridPos": {
+        "h": 2,
+        "w": 6,
         "x": 0,
-        "y": 2,
-        "w": 8,
-        "h": 2
+        "y": 2
       },
       "links": [
         {
@@ -634,10 +634,10 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 8,
-        "y": 2,
-        "w": 8,
-        "h": 2
+        "h": 2,
+        "w": 6,
+        "x": 6,
+        "y": 2
       },
       "links": [
         {
@@ -771,10 +771,10 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 16,
-        "y": 2,
-        "w": 8,
-        "h": 2
+        "h": 2,
+        "w": 6,
+        "x": 12,
+        "y": 2
       },
       "links": [
         {
@@ -870,6 +870,120 @@
           "valueSize": 20
         }
       }
+    },
+    {
+      "id": 16,
+      "type": "stat",
+      "title": "Long-Running Jobs",
+      "description": "mssql_agent_long_running_jobs_count: currently running SQL Agent jobs that have exceeded their allowed duration compared with their average successful run. Average <= 0.5 min: over 5 min; average 0.5-5 min: over 15 min; average > 5 min: over 1.5x the average. Requires at least one previous successful run. See Recent Failed & Running SQL Agent Jobs for details. Click to open Ops & Deadlocks for this server.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 2,
+        "w": 6,
+        "x": 18,
+        "y": 2
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "mssql_agent_long_running_jobs_count{target=~\"$target\"}",
+          "legendFormat": "{{target}}",
+          "instant": true,
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 3
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "OK",
+                  "color": "green",
+                  "index": 0
+                }
+              }
+            },
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "n/a",
+                  "color": "text"
+                }
+              }
+            }
+          ],
+          "decimals": 0,
+          "noValue": "n/a",
+          "links": [
+            {
+              "title": "View Ops & Deadlocks",
+              "url": "/d/ops-security-deadlocks?var-target=${__field.labels.target}",
+              "targetBlank": false
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "auto",
+        "justifyMode": "auto",
+        "text": {
+          "titleSize": 12,
+          "valueSize": 20
+        },
+        "wideLayout": true,
+        "showPercentChange": false
+      },
+      "links": [
+        {
+          "title": "View Ops & Deadlocks",
+          "url": "/d/ops-security-deadlocks",
+          "targetBlank": false
+        }
+      ]
     },
     {
       "id": 5,
