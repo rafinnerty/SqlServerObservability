@@ -724,7 +724,7 @@ class PersistentAlertTests(FailoverTestBase):
             {"status": "firing", "labels": {"alertname": "SQL Server down", "severity": "critical", "target": "sql2"},
              "annotations": {"summary": "sql2 unreachable"}, "startsAt": "2026-12-30T10:00:00Z"}]})
         app.record_alert_notification({"status": "resolved", "alerts": [
-            {"status": "resolved", "labels": {"alertname": "SQL Server down", "target": "sql2"}, "annotations": {}}]})
+            {"status": "resolved", "labels": {"alertname": "SQL Server down", "severity": "critical", "target": "sql2"}, "annotations": {}}]})
         path = os.path.join(self.tmp, "alerts.json")
         self.assertTrue(os.path.isfile(path))
         self.assertEqual([f for f in os.listdir(self.tmp) if f.startswith(".alerts-")], [])
@@ -735,9 +735,10 @@ class PersistentAlertTests(FailoverTestBase):
         self.assertEqual([i["status"] for i in items], ["resolved", "firing"])
         self.assertEqual(items[1]["summary"], "sql2 unreachable")
         self.assertEqual(items[1]["received"].tzinfo, timezone.utc)
-        page = app.render_alerts_page()
+        page = app.render_alerts_page(show_all=True)
         self.assertIn("SQL Server down", page)
         self.assertIn("alerts.json", page)
+        self.assertNotIn("SQL Server down", app.render_alerts_page())  # resolved: not on the default page
 
     def test_ring_is_capped_and_corrupt_file_is_ignored(self):
         for i in range(app.ALERT_LOG.maxlen + 5):
@@ -826,3 +827,280 @@ class RenderTargetsTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# ---------------------------------------------------------------------------
+# Configurable alert rules: alerts.yml, alert-rules.yml rendering, /alerts/config
+# ---------------------------------------------------------------------------
+import shutil  # noqa: E402
+
+import alerts_config  # noqa: E402
+
+
+class AlertsConfigTests(unittest.TestCase):
+    def test_catalog_has_existing_and_daily_checks(self):
+        uids = [r["uid"] for r in alerts_config.ALERT_CATALOG]
+        self.assertEqual(len(uids), len(set(uids)))
+        self.assertEqual(len(uids), 31)
+        for uid in ("sqlobs-instance-down", "sqlobs-ag-failover-unacked", "sqlobs-privileged-role-drift",
+                    "sqlobs-checkdb-overdue", "sqlobs-checkdb-secondary-overdue", "sqlobs-db-not-online"):
+            self.assertIn(uid, uids)
+        enabled = {r["uid"] for r in alerts_config.ALERT_CATALOG if r["enabled"]}
+        self.assertEqual(len(enabled), 12)
+        self.assertIn("sqlobs-db-not-online", enabled)
+        sec = alerts_config.CATALOG_BY_UID["sqlobs-checkdb-secondary-overdue"]
+        self.assertTrue(sec["requires_elevated"])
+
+    def test_dump_round_trip(self):
+        cfg = alerts_config.default_config()
+        cfg["alerts"]["sqlobs-long-blocking"]["threshold"] = 90
+        text = alerts_config.dump_alerts_yaml(cfg)
+        self.assertEqual(alerts_config.parse_alerts_config(text), cfg)
+        repo = alerts_config.load_alerts_config(os.path.join(REPO_ROOT, "alerts.yml"))
+        # alerts.yml is user-configurable (Alert Config page), so only check it round-trips.
+        self.assertEqual(alerts_config.parse_alerts_config(alerts_config.dump_alerts_yaml(repo)), repo)
+
+    def test_rendered_rules_match_repo_and_only_enabled(self):
+        text = alerts_config.render_alert_rules_yml(alerts_config.default_config())
+        with open(os.path.join(REPO_ROOT, "grafana", "provisioning", "alerting", "alert-rules.yml"), encoding="utf-8") as fh:
+            self.assertEqual(fh.read().replace("\r\n", "\n"), alerts_config.render_alert_rules_yml(alerts_config.load_alerts_config(os.path.join(REPO_ROOT, "alerts.yml"))))
+        self.assertEqual(text.count("      - uid: "), 12)
+        self.assertNotIn("      - uid: sqlobs-checkdb-overdue\n", text)
+        self.assertIn("    uid: sqlobs-checkdb-overdue\n", text)
+        self.assertIn('runbook_url: "http://localhost:8080/ag-failovers"', text)
+
+    def test_threshold_for_severity_are_injected(self):
+        cfg = alerts_config.normalise_config({"alerts": {"sqlobs-checkdb-overdue": {
+            "enabled": True, "threshold": 3, "for": "2h", "severity": "critical"}}})
+        text = alerts_config.render_alert_rules_yml(cfg)
+        block = text[text.index("uid: sqlobs-checkdb-overdue"):]
+        block = block[:block.index("annotations")]
+        self.assertIn("params: [3]", block)
+        self.assertIn("for: 2h", block)
+        self.assertIn("severity: critical", block)
+
+    def test_invalid_values_rejected(self):
+        for bad in ({"alerts": {"nope": {"enabled": True}}},
+                    {"alerts": {"sqlobs-long-blocking": {"for": "soon"}}},
+                    {"alerts": {"sqlobs-long-blocking": {"severity": "fatal"}}},
+                    {"alerts": {"sqlobs-long-blocking": {"threshold": -1}}},
+                    {"alerts": {"sqlobs-long-blocking": {"colour": "red"}}},
+                    {"alerts": {"sqlobs-checkdb-secondary-overdue": {"enabled": True}}}):
+            with self.assertRaises(alerts_config.AlertsConfigError):
+                alerts_config.normalise_config(bad)
+
+    def test_module_copies_identical(self):
+        with open(os.path.join(REPO_ROOT, "tools", "alerts_config.py"), "rb") as a, \
+                open(os.path.join(REPO_ROOT, "plan-bridge", "alerts_config.py"), "rb") as b:
+            self.assertEqual(a.read(), b.read())
+
+
+class AlertConfigRouteTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = _tempfile.mkdtemp(prefix="pb-alerts-")
+        cls.alerts = os.path.join(cls.tmp, "alerts.yml")
+        cls.rules = os.path.join(cls.tmp, "alert-rules.yml")
+        shutil.copy(os.path.join(REPO_ROOT, "alerts.yml"), cls.alerts)
+        cls.original_config = alerts_config.load_alerts_config(cls.alerts)
+        cls.enabled_before = sum(1 for v in alerts_config.load_alerts_config(cls.alerts)["alerts"].values() if v["enabled"])
+        shutil.copy(os.path.join(REPO_ROOT, "grafana", "provisioning", "alerting", "alert-rules.yml"), cls.rules)
+        cls.env = EnvPatch(ALERTS_CONFIG_FILE=cls.alerts, ALERT_RULES_FILE=cls.rules)
+        cls.env.__enter__()
+        cls.orig_reload = app.reload_grafana_alerting
+        app.reload_grafana_alerting = lambda: {"ok": True, "status": 200, "message": "Grafana alerting reload returned HTTP 200"}
+        cls.server = app.ThreadingHTTPServer(("127.0.0.1", 0), app.Handler)
+        cls.port = cls.server.server_address[1]
+        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+        app.reload_grafana_alerting = cls.orig_reload
+        cls.env.__exit__()
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def request(self, path, data=None, headers=None):
+        req = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}", data=data, headers=headers or {})
+        try:
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                return resp.status, resp.read().decode()
+        except urllib.error.HTTPError as exc:
+            return exc.code, exc.read().decode()
+
+    def post(self, payload, headers=None):
+        h = {"Content-Type": "application/json"}
+        h.update(headers or {})
+        return self.request("/api/alerts/config", json.dumps(payload).encode(), h)
+
+    def test_pages(self):
+        status, body = self.request("/alerts/config")
+        self.assertEqual(status, 200)
+        self.assertIn("Save &amp; Reload Grafana Alerts", body)
+        self.assertIn("Least-Privilege", body)
+        self.assertIn("Cert-Signed Opt-In", body)
+        status, body = self.request("/api/alerts/config")
+        self.assertEqual(status, 200)
+        data = json.loads(body)
+        self.assertEqual(len(data["rules"]), 31)
+
+    def test_save_and_restore_round_trip(self):
+        status, body = self.post({"alerts": {"sqlobs-checkdb-overdue": {"enabled": True, "threshold": 5}}})
+        self.assertEqual(status, 200, body)
+        res = json.loads(body)
+        self.assertEqual(res["grafana_reload"]["status"], 200)
+        self.assertEqual(res["enabled_rules"], self.enabled_before + 1)
+        with open(self.rules, encoding="utf-8") as fh:
+            rules = fh.read()
+        self.assertIn("uid: sqlobs-checkdb-overdue", rules)
+        self.assertIn("params: [5]", rules)
+        self.assertEqual(alerts_config.load_alerts_config(self.alerts)["alerts"]["sqlobs-checkdb-overdue"]["threshold"], 5)
+        status, body = self.post({"alerts": {"sqlobs-checkdb-overdue": {"enabled": False, "threshold": 7}}})
+        self.assertEqual(status, 200, body)
+        with open(self.rules, encoding="utf-8") as fh:
+            self.assertEqual(fh.read(), alerts_config.render_alert_rules_yml(self.original_config))
+
+    def test_cross_site_post_refused(self):
+        status, _ = self.post({"alerts": {}}, {"Sec-Fetch-Site": "cross-site"})
+        self.assertEqual(status, 403)
+        status, _ = self.post({"alerts": {}}, {"Origin": "http://evil.example"})
+        self.assertEqual(status, 403)
+
+    def test_invalid_post_rejected(self):
+        status, body = self.post({"alerts": {"sqlobs-long-blocking": {"for": "later"}}})
+        self.assertEqual(status, 400)
+        self.assertIn("duration", body)
+
+
+class ActiveAlertsMetricTests(unittest.TestCase):
+    def setUp(self):
+        with app.ALERT_LOCK:
+            self.saved = list(app.ALERT_LOG)
+            app.ALERT_LOG.clear()
+
+    def tearDown(self):
+        with app.ALERT_LOCK:
+            app.ALERT_LOG.clear()
+            app.ALERT_LOG.extend(self.saved)
+
+    @staticmethod
+    def send(status, fingerprint, **labels):
+        base = {"alertname": "Test alert", "severity": "warning"}
+        base.update(labels)
+        app.record_alert_notification({"status": status, "alerts": [
+            {"status": status, "fingerprint": fingerprint, "labels": base, "annotations": {"summary": "s"}}]})
+
+    @staticmethod
+    def value(name):
+        for line in app.render_metrics({"events": []}, app.datetime.now(app.timezone.utc)).splitlines():
+            if line.startswith(name + " "):
+                return float(line.split()[1])
+        return None
+
+    def test_active_alerts_follow_firing_and_resolved(self):
+        self.assertEqual(self.value("mssql_active_alerts"), 0)
+        self.send("firing", "aaa", target="sql1")
+        self.assertEqual(self.value("mssql_active_alerts"), 1)
+        self.send("firing", "aaa", target="sql1")  # repeat notification: still one instance
+        self.assertEqual(self.value("mssql_active_alerts"), 1)
+        self.send("firing", "bbb", target="sql2")
+        self.assertEqual(self.value("mssql_active_alerts"), 2)
+        self.send("resolved", "aaa", target="sql1")
+        self.assertEqual(self.value("mssql_active_alerts"), 1)
+        self.send("resolved", "bbb", target="sql2")
+        self.assertEqual(self.value("mssql_active_alerts"), 0)
+        self.send("firing", "aaa", target="sql1")  # fires again after resolving
+        self.assertEqual(self.value("mssql_active_alerts"), 1)
+
+    def test_identity_falls_back_to_labels_without_fingerprint(self):
+        self.send("firing", "", target="sql1")
+        self.send("firing", "", target="sql2")
+        self.assertEqual(self.value("mssql_active_alerts"), 2)
+        self.send("resolved", "", target="sql1")
+        self.assertEqual(self.value("mssql_active_alerts"), 1)
+
+    def test_fingerprint_survives_reload(self):
+        self.send("firing", "ccc", target="sql1")
+        with app.ALERT_LOCK:
+            app._save_alert_log_locked()
+            app.ALERT_LOG.clear()
+        app.load_alert_log()
+        self.assertEqual(self.value("mssql_active_alerts"), 1)
+
+    def test_enabled_rules_gauge(self):
+        cfg = alerts_config.load_alerts_config(os.path.join(REPO_ROOT, "alerts.yml"))
+        expected = sum(1 for v in cfg["alerts"].values() if v["enabled"])
+        self.assertEqual(self.value("mssql_alert_rules_enabled"), expected)
+
+    def test_overview_has_active_alerts_card(self):
+        with open(os.path.join(REPO_ROOT, "grafana", "dashboards", "sql-server-overview.json"), encoding="utf-8") as fh:
+            d = json.load(fh)
+        panels = {p["title"]: p for p in d["panels"]}
+        card = panels["Active Alerts"]
+        self.assertIn("mssql_active_alerts", json.dumps(card["targets"]))
+        self.assertEqual(card["options"]["colorMode"], "background")
+        self.assertEqual([panels[t]["gridPos"]["w"] for t in ("AG Failover Status", "Last AG Failover", "Active Alerts")],
+                         [8, 8, 8])
+        urls = {l["url"] for l in card["links"]}
+        self.assertTrue(any(u.endswith("/alerts") for u in urls))
+        self.assertTrue(any(u.endswith("/alerts/config") for u in urls))
+
+
+class AlertsPageFiringOnlyTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.server = app.ThreadingHTTPServer(("127.0.0.1", 0), app.Handler)
+        cls.port = cls.server.server_address[1]
+        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+
+    def setUp(self):
+        with app.ALERT_LOCK:
+            self.saved = list(app.ALERT_LOG)
+            app.ALERT_LOG.clear()
+
+    def tearDown(self):
+        with app.ALERT_LOCK:
+            app.ALERT_LOG.clear()
+            app.ALERT_LOG.extend(self.saved)
+
+    def get(self, path):
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.port}{path}", timeout=10) as resp:
+            return resp.status, resp.read().decode()
+
+    @staticmethod
+    def send(status, fingerprint, name):
+        app.record_alert_notification({"status": status, "alerts": [
+            {"status": status, "fingerprint": fingerprint, "labels": {"alertname": name, "target": "sql1"},
+             "annotations": {"summary": name + " summary"}}]})
+
+    def test_default_page_shows_only_currently_firing_alerts(self):
+        status, body = self.get("/alerts")
+        self.assertEqual(status, 200)
+        self.assertIn("No active firing alerts.", body)
+        self.send("firing", "p1", "StillFiring")
+        self.send("firing", "p1", "StillFiring")  # repeat notification, one row
+        self.send("firing", "p2", "LaterResolved")
+        self.send("resolved", "p2", "LaterResolved")
+        status, body = self.get("/alerts")
+        self.assertEqual(status, 200)
+        self.assertEqual(body.count("StillFiring summary"), 1)
+        self.assertNotIn("LaterResolved", body)
+        self.assertNotIn("No active firing alerts.", body)
+        self.assertIn("Currently firing: <b>1</b>", body)
+        self.send("resolved", "p1", "StillFiring")
+        self.assertIn("No active firing alerts.", self.get("/alerts")[1])
+
+    def test_all_shows_history_including_resolved(self):
+        self.send("firing", "p2", "LaterResolved")
+        self.send("resolved", "p2", "LaterResolved")
+        status, body = self.get("/alerts?all=1")
+        self.assertEqual(status, 200)
+        self.assertEqual(body.count("LaterResolved summary"), 2)
+        self.assertIn("resolved", body)
+        self.assertIn('href="/alerts"', body)

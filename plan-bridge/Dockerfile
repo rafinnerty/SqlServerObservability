@@ -13,7 +13,7 @@ WORKDIR /app
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY app.py targets_config.py ./
+COPY app.py targets_config.py alerts_config.py ./
 COPY static/ ./static/
 
 # /data holds failovers.json (Always On failover events and acknowledgements) and alerts.json

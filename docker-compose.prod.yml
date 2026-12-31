@@ -56,13 +56,16 @@ services:
 
   plan-bridge:
     ports: !reset []
+    secrets:
+      - sql_exporter_password
+      # Lets plan-bridge call Grafana's alerting provisioning reload after a save on /alerts/config.
+      - grafana_admin_password
     environment:
       SQL_EXPORTER_PASSWORD_FILE: /run/secrets/sql_exporter_password
+      GF_SECURITY_ADMIN_PASSWORD_FILE: /run/secrets/grafana_admin_password
       # Public URLs normally come from public_urls in targets.yml; these override them.
       PLAN_BRIDGE_BASE_URL: "${PLAN_BRIDGE_PUBLIC_URL:-}"
       GRAFANA_PUBLIC_URL: "${GRAFANA_PUBLIC_URL:-}"
-    secrets:
-      - sql_exporter_password
     volumes:
       - ./certs:/etc/sqlobs/certs:ro
 

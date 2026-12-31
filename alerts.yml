@@ -1,0 +1,220 @@
+# alerts.yml - which Grafana alert rules are enabled, and their thresholds.
+# Maintained by the Alert Config page (http://localhost:8080/alerts/config) or edited by hand.
+# After a manual edit run:  python tools/render_targets.py   (then Grafana reloads the file,
+# or run: docker compose restart grafana)
+#
+# Each rule accepts: enabled (true/false), severity (critical|warning|info),
+#   for (pending period: 0s, 30s, 5m, 1h, 1d) and threshold (a number >= 0).
+# Rules missing from this file use the defaults from tools/alerts_config.py.
+
+# Certificate-signed catch-all for checks that need more than the least-privilege
+# sql_exporter_mon login (scripts/enable-elevated-checks.sql). Leave false until it has been run.
+elevated_checks_enabled: false
+
+alerts:
+
+  # ---- Availability ----------------------------------------------------------
+  # SQL Server instance down: alerts when value < threshold
+  sqlobs-instance-down:
+    enabled: true
+    severity: critical
+    for: 1m
+    threshold: 1
+
+  # ---- Always On -------------------------------------------------------------
+  # Always On send / redo queue spike: alerts when value > threshold (KB)
+  sqlobs-ag-queue-spike:
+    enabled: true
+    severity: warning
+    for: 5m
+    threshold: 51200
+  # Always On database not synchronizing / suspended: alerts when value > threshold
+  sqlobs-ag-db-not-synchronizing:
+    enabled: true
+    severity: critical
+    for: 2m
+    threshold: 0
+  # Always On AG Failover Unacknowledged: alerts when value > threshold
+  sqlobs-ag-failover-unacked:
+    enabled: true
+    severity: critical
+    for: 0s
+    threshold: 0
+
+  # ---- Capacity & Reliability ------------------------------------------------
+  # Disk space low (< 15% free): alerts when value < threshold (% free)
+  sqlobs-disk-space-low:
+    enabled: true
+    severity: warning
+    for: 10m
+    threshold: 15
+  # Database full backup overdue (> 7 days): alerts when value > threshold (hours)
+  sqlobs-backup-overdue:
+    enabled: true
+    severity: warning
+    for: 15m
+    threshold: 168
+  # Suspect pages detected: alerts when value > threshold (pages)
+  sqlobs-suspect-pages:
+    enabled: true
+    severity: critical
+    for: 0s
+    threshold: 0
+  # SQL Agent job failed (24h): alerts when value > threshold (jobs)
+  sqlobs-agent-job-failed:
+    enabled: true
+    severity: warning
+    for: 0s
+    threshold: 0
+  # Deadlock burst (>= 3 in 10 min): alerts when value > threshold (deadlocks / 10 min)
+  sqlobs-deadlock-burst:
+    enabled: true
+    severity: warning
+    for: 0s
+    threshold: 2.5
+  # Long blocking (> 60 s): alerts when value > threshold (seconds)
+  sqlobs-long-blocking:
+    enabled: true
+    severity: warning
+    for: 2m
+    threshold: 60
+
+  # ---- Security --------------------------------------------------------------
+  # Sysadmin / securityadmin membership drift: alerts when value > threshold (changes)
+  sqlobs-privileged-role-drift:
+    enabled: true
+    severity: critical
+    for: 0s
+    threshold: 0
+
+  # ---- Daily Checks: Backups -------------------------------------------------
+  # Differential backup overdue: alerts when value > threshold (hours)
+  sqlobs-diff-backup-overdue:
+    enabled: false
+    severity: warning
+    for: 15m
+    threshold: 26
+  # Log backup overdue (Full / Bulk-Logged): alerts when value > threshold (minutes)
+  sqlobs-log-backup-overdue:
+    enabled: false
+    severity: warning
+    for: 5m
+    threshold: 20
+  # Type 7 (VM / VSS snapshot) backup detected: alerts when value > threshold (backups)
+  sqlobs-vm-snapshot-backup:
+    enabled: false
+    severity: warning
+    for: 0s
+    threshold: 0
+
+  # ---- Daily Checks: Integrity -----------------------------------------------
+  # DBCC CHECKDB overdue (> 7 days): alerts when value > threshold (days)
+  sqlobs-checkdb-overdue:
+    enabled: false
+    severity: warning
+    for: 1h
+    threshold: 7
+  # DBCC CHECKDB overdue on AG secondary (> 7 days): alerts when value > threshold (days) [cert-signed opt-in: Run scripts/enable-elevated-checks.sql for cert-signed error log / DBCC DBINFO fallback]
+  sqlobs-checkdb-secondary-overdue:
+    enabled: false
+    severity: warning
+    for: 1h
+    threshold: 7
+
+  # ---- Daily Checks: Database Health -----------------------------------------
+  # Database not ONLINE / read-only / standby: alerts when value > threshold (databases)
+  sqlobs-db-not-online:
+    enabled: true
+    severity: critical
+    for: 5m
+    threshold: 0
+  # AUTO_SHRINK enabled: alerts when value > threshold (databases)
+  sqlobs-db-auto-shrink:
+    enabled: false
+    severity: warning
+    for: 15m
+    threshold: 0
+  # PAGE_VERIFY not CHECKSUM: alerts when value > threshold (databases)
+  sqlobs-db-page-verify-not-checksum:
+    enabled: false
+    severity: warning
+    for: 15m
+    threshold: 0
+  # TRUSTWORTHY on (non-msdb): alerts when value > threshold (databases)
+  sqlobs-db-trustworthy:
+    enabled: false
+    severity: warning
+    for: 15m
+    threshold: 0
+  # Database owner is not sa: alerts when value > threshold (databases)
+  sqlobs-db-owner-not-sa:
+    enabled: false
+    severity: warning
+    for: 15m
+    threshold: 0
+  # Compatibility level below model: alerts when value > threshold (databases)
+  sqlobs-db-compat-below-model:
+    enabled: false
+    severity: warning
+    for: 15m
+    threshold: 0
+  # Database file uses percent growth: alerts when value > threshold (files)
+  sqlobs-db-percent-growth:
+    enabled: false
+    severity: warning
+    for: 15m
+    threshold: 0
+
+  # ---- Daily Checks: Security ------------------------------------------------
+  # sa login enabled: alerts when value > threshold
+  sqlobs-sa-login-enabled:
+    enabled: false
+    severity: critical
+    for: 15m
+    threshold: 0
+  # BUILTIN Windows group logins: alerts when value > threshold (logins)
+  sqlobs-builtin-logins:
+    enabled: false
+    severity: warning
+    for: 15m
+    threshold: 0
+  # Risky sp_configure option enabled: alerts when value > threshold (options)
+  sqlobs-risky-sp-configure:
+    enabled: false
+    severity: critical
+    for: 15m
+    threshold: 0
+  # Startup procedures present: alerts when value > threshold (procedures)
+  sqlobs-startup-procedures:
+    enabled: false
+    severity: warning
+    for: 15m
+    threshold: 0
+
+  # ---- Daily Checks: Instance ------------------------------------------------
+  # Unusable CPU cores (VISIBLE OFFLINE): alerts when value > threshold (cores)
+  sqlobs-unusable-cpu-cores:
+    enabled: false
+    severity: critical
+    for: 5m
+    threshold: 0
+  # SQL Server restarted recently: alerts when value < threshold (hours uptime)
+  sqlobs-recent-restart:
+    enabled: false
+    severity: warning
+    for: 0s
+    threshold: 24
+
+  # ---- Daily Checks: SQL Agent -----------------------------------------------
+  # SQL Agent job not owned by sa: alerts when value > threshold (jobs)
+  sqlobs-agent-job-owner-not-sa:
+    enabled: false
+    severity: warning
+    for: 15m
+    threshold: 0
+  # SQL Agent job running longer than usual: alerts when value > threshold (jobs)
+  sqlobs-agent-job-long-running:
+    enabled: true
+    severity: warning
+    for: 5m
+    threshold: 0

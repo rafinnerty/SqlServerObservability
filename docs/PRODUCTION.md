@@ -211,6 +211,16 @@ within a minute; no restart needed. Until then the dashboard shows how to enable
 installed windows_exporter or node_exporter on a server yet, leave `host_exporter.enabled: false` for it in `targets.yml`;
 otherwise Prometheus reports that target as down.
 
+## Configurable alert rules (alerts.yml)
+
+`alerts.yml` in the repository root controls which Grafana alert rules are provisioned and their thresholds, pending periods and severities. `tools/render_targets.py` renders `grafana/provisioning/alerting/alert-rules.yml` from it. In production, plan-bridge is reached under `/bridge`, so the Alert Config page is `https://<your-host>/bridge/alerts/config`, behind the Caddy login.
+
+- `docker-compose.yml` mounts `./alerts.yml` and `./grafana/provisioning/alerting/alert-rules.yml` read-write into plan-bridge at `/config/`. Saving on the page rewrites both files in place and calls `POST /api/admin/provisioning/alerting/reload` on Grafana.
+- For that reload, `docker-compose.prod.yml` gives plan-bridge the Grafana admin password secret (`GF_SECURITY_ADMIN_PASSWORD_FILE=/run/secrets/grafana_admin_password`). Anyone who can log in to the reverse proxy can therefore change alert rules, so restrict that login to DBAs.
+- If the reload fails, the files are still saved and the banner says so; run `docker compose -f docker-compose.yml -f docker-compose.prod.yml restart grafana`.
+- Back up `alerts.yml` with `targets.yml`. `alert-rules.yml` is generated and can be rebuilt from it.
+- The optional certificate-signed checks (`scripts/enable-elevated-checks.sql`) grant sysadmin only to a certificate-mapped login that cannot log in, and only through the signed procedure. Review it with your security team before running it, and keep `elevated_checks_enabled: false` if you do not run it.
+
 ## Alert routing
 
 By default Grafana sends every notification to plan-bridge's webhook, which now **persists** the last 200

@@ -1,0 +1,338 @@
+# Daily Checks metrics, modelled on Richard's Invoke-SqlEstateChecks_v2.ps1 (dbaStuff).
+# Used by the configurable alert rules in alerts.yml (Alert Config page:
+# http://localhost:8080/alerts/config). Most Daily Check rules are disabled by default.
+#
+# Required permissions: only what scripts/create-monitoring-login.sql already grants
+# sql_exporter_mon (VIEW SERVER STATE, VIEW ANY DEFINITION, CONNECT ANY DATABASE,
+# VIEW DATABASE STATE, msdb SQLAgentReaderRole plus SELECT on backupset, sysjobs,
+# sysjobhistory, sysjobactivity and syssessions). No sysadmin, no securityadmin.
+#
+# The one exception is mssql_checkdb_secondary_age_days, which calls the optional
+# certificate-signed procedure master.dbo.usp_observability_elevated_checks
+# (scripts/enable-elevated-checks.sql). When that procedure is not installed the
+# query returns no rows, so nothing breaks and nothing alerts.
+#
+# Every query runs from the master context. Instance-level counts return 0 rather
+# than "no data" when nothing is wrong. Databases named '### TEST RESTORE ###%'
+# (the dbaStuff restore-test copies) are excluded, as in the Daily Checks script.
+collector_name: daily_checks
+
+min_interval: 60s
+
+metrics:
+  # ---- Backups --------------------------------------------------------------
+  # Differential backup freshness. A full backup also resets the differential
+  # chain, so the newer of the last full (D) and last differential (I) counts.
+  # Copy-only backups are ignored. 99999 = neither ever taken.
+  - metric_name: mssql_diff_backup_age_hours
+    type: gauge
+    help: 'Hours since the last differential or full backup per online database; 99999 = never.'
+    key_labels:
+      - db
+    values: [age_hours]
+    query: |
+      SELECT
+          d.name AS db,
+          COALESCE(DATEDIFF(hour, MAX(b.backup_finish_date), GETDATE()), 99999) AS age_hours
+      FROM sys.databases AS d
+      LEFT JOIN msdb.dbo.backupset AS b
+             ON b.database_name = d.name
+            AND b.type IN ('D', 'I')
+            AND ISNULL(b.is_copy_only, 0) = 0
+      WHERE d.state = 0
+        AND d.database_id <> 2
+        AND d.name NOT LIKE N'### TEST RESTORE ###%'
+        AND d.source_database_id IS NULL
+      GROUP BY d.name
+
+  # Log backup freshness for FULL / BULK_LOGGED databases only. A database whose
+  # last full backup is younger than 20 minutes and that has no log backup since
+  # is not reported yet, so freshly created databases do not alert immediately.
+  - metric_name: mssql_log_backup_age_minutes
+    type: gauge
+    help: 'Minutes since the last log backup per online FULL / BULK_LOGGED database; 99999 = never.'
+    key_labels:
+      - db
+    values: [age_minutes]
+    query: |
+      SELECT db, age_minutes
+      FROM (
+          SELECT
+              d.name AS db,
+              COALESCE(DATEDIFF(minute,
+                                (SELECT MAX(b.backup_finish_date) FROM msdb.dbo.backupset AS b
+                                  WHERE b.database_name = d.name AND b.type = 'L'),
+                                GETDATE()), 99999) AS age_minutes,
+              (SELECT MAX(b.backup_finish_date) FROM msdb.dbo.backupset AS b
+                WHERE b.database_name = d.name AND b.type = 'L') AS last_log,
+              (SELECT MAX(b.backup_finish_date) FROM msdb.dbo.backupset AS b
+                WHERE b.database_name = d.name AND b.type = 'D') AS last_full
+          FROM sys.databases AS d
+          WHERE d.state = 0
+            AND d.database_id <> 2
+            AND d.recovery_model_desc IN (N'FULL', N'BULK_LOGGED')
+            AND d.name NOT LIKE N'### TEST RESTORE ###%'
+            AND d.source_database_id IS NULL
+      ) AS x
+      WHERE NOT (x.last_log IS NULL AND x.last_full IS NOT NULL
+                 AND x.last_full > DATEADD(minute, -20, GETDATE()))
+
+  # Type 7 = virtual device, used by VM / VSS snapshot backup tools. is_snapshot = 1
+  # marks T-SQL snapshot backups. backupmediafamily is readable through msdb roles
+  # only for some logins, so the join is a LEFT JOIN on backupset.is_snapshot too.
+  - metric_name: mssql_vm_snapshot_backups_8d
+    type: gauge
+    help: 'Type 7 (VM / VSS) or snapshot backups recorded in msdb in the last 8 days.'
+    values: [snapshot_backups]
+    query: |
+      SELECT COUNT(*) AS snapshot_backups
+      FROM msdb.dbo.backupset AS b
+      WHERE b.backup_start_date >= DATEADD(day, -8, GETDATE())
+        AND (ISNULL(b.is_snapshot, 0) = 1
+             OR EXISTS (SELECT 1 FROM msdb.dbo.backupmediafamily AS f
+                        WHERE f.media_set_id = b.media_set_id AND f.device_type = 7))
+
+  # ---- Integrity ------------------------------------------------------------
+  # DATABASEPROPERTYEX(..., 'LastGoodCheckDbTime') is available from SQL Server
+  # 2016 SP2 / 2017 CU9 and is readable without sysadmin. NULL or 1900-01-01
+  # means DBCC CHECKDB has never recorded a clean run: report 9999.
+  - metric_name: mssql_checkdb_age_days
+    type: gauge
+    help: 'Days since the last known good DBCC CHECKDB per database; 9999 = never.'
+    key_labels:
+      - db
+    values: [age_days]
+    query: |
+      SELECT
+          d.name AS db,
+          CASE
+            WHEN x.last_good IS NULL OR x.last_good <= '19000102' THEN 9999
+            ELSE DATEDIFF(day, x.last_good, GETDATE())
+          END AS age_days
+      FROM sys.databases AS d
+      CROSS APPLY (SELECT CAST(DATABASEPROPERTYEX(d.name, 'LastGoodCheckDbTime') AS datetime) AS last_good) AS x
+      WHERE d.state = 0
+        AND d.database_id <> 2
+        AND d.name NOT LIKE N'### TEST RESTORE ###%'
+        AND d.source_database_id IS NULL
+
+  # AG secondary replicas only: CHECKDB run on a secondary is written to that
+  # replica's error log, not to LastGoodCheckDbTime. Reading the error log needs
+  # the certificate-signed procedure (opt-in). No rows when it is not installed
+  # or when this instance hosts no secondary replica.
+  - metric_name: mssql_checkdb_secondary_age_days
+    type: gauge
+    help: 'Days since the last DBCC CHECKDB completion in the error log, per database on a local AG secondary replica; 9999 = none found.'
+    key_labels:
+      - db
+    values: [age_days]
+    query: |
+      IF OBJECT_ID(N'master.dbo.usp_observability_elevated_checks', N'P') IS NOT NULL
+         AND EXISTS (SELECT 1
+                     FROM sys.dm_hadr_database_replica_states AS drs
+                     WHERE drs.is_local = 1 AND drs.is_primary_replica = 0)
+      BEGIN
+          DECLARE @found TABLE (db sysname NOT NULL, last_checkdb datetime NULL);
+          INSERT INTO @found (db, last_checkdb)
+          EXEC master.dbo.usp_observability_elevated_checks @CheckName = N'checkdb_errorlog';
+
+          SELECT
+              d.name AS db,
+              CASE
+                WHEN f.last_checkdb IS NULL THEN 9999
+                ELSE DATEDIFF(day, f.last_checkdb, GETDATE())
+              END AS age_days
+          FROM sys.databases AS d
+          INNER JOIN sys.dm_hadr_database_replica_states AS drs
+                  ON drs.database_id = d.database_id
+                 AND drs.is_local = 1
+                 AND drs.is_primary_replica = 0
+          LEFT JOIN @found AS f ON f.db = d.name
+          WHERE d.name NOT LIKE N'### TEST RESTORE ###%';
+      END
+      ELSE
+      BEGIN
+          -- Always return a (empty) result set with the expected columns.
+          SELECT CAST(NULL AS sysname) AS db, CAST(NULL AS int) AS age_days WHERE 1 = 0;
+      END
+
+  # ---- Database health ------------------------------------------------------
+  # Not ONLINE (suspect, emergency, recovery_pending, recovering, restoring,
+  # offline), in standby, or read-only.
+  - metric_name: mssql_db_unhealthy_state_count
+    type: gauge
+    help: 'Databases that are not ONLINE, in standby, or read-only.'
+    values: [db_count]
+    query: |
+      SELECT COUNT(*) AS db_count
+      FROM sys.databases AS d
+      WHERE (d.state <> 0 OR d.is_in_standby = 1 OR d.is_read_only = 1)
+        AND d.database_id <> 2
+        AND d.name NOT LIKE N'### TEST RESTORE ###%'
+
+  - metric_name: mssql_db_auto_shrink_count
+    type: gauge
+    help: 'Databases with AUTO_SHRINK enabled.'
+    values: [db_count]
+    query: |
+      SELECT COUNT(*) AS db_count
+      FROM sys.databases AS d
+      WHERE d.is_auto_shrink_on = 1
+        AND d.name NOT LIKE N'### TEST RESTORE ###%'
+
+  - metric_name: mssql_db_page_verify_not_checksum_count
+    type: gauge
+    help: 'Databases whose PAGE_VERIFY option is not CHECKSUM.'
+    values: [db_count]
+    query: |
+      SELECT COUNT(*) AS db_count
+      FROM sys.databases AS d
+      WHERE d.page_verify_option_desc <> N'CHECKSUM'
+        AND d.name NOT LIKE N'### TEST RESTORE ###%'
+
+  - metric_name: mssql_db_trustworthy_count
+    type: gauge
+    help: 'Databases other than msdb with TRUSTWORTHY ON.'
+    values: [db_count]
+    query: |
+      SELECT COUNT(*) AS db_count
+      FROM sys.databases AS d
+      WHERE d.is_trustworthy_on = 1
+        AND d.name <> N'msdb'
+        AND d.name NOT LIKE N'### TEST RESTORE ###%'
+
+  - metric_name: mssql_db_owner_not_sa_count
+    type: gauge
+    help: 'Databases whose owner is not the sa login (principal_id 1).'
+    values: [db_count]
+    query: |
+      SELECT COUNT(*) AS db_count
+      FROM sys.databases AS d
+      WHERE (d.owner_sid IS NULL OR d.owner_sid <> SUSER_SID(SUSER_NAME(1)) OR SUSER_NAME(1) IS NULL)
+        AND d.database_id <> 2
+        AND d.name NOT LIKE N'### TEST RESTORE ###%'
+        AND d.source_database_id IS NULL
+
+  - metric_name: mssql_db_compat_below_model_count
+    type: gauge
+    help: 'Databases with a compatibility level below that of model.'
+    values: [db_count]
+    query: |
+      SELECT COUNT(*) AS db_count
+      FROM sys.databases AS d
+      WHERE d.compatibility_level < (SELECT m.compatibility_level FROM sys.databases AS m WHERE m.name = N'model')
+        AND d.name NOT LIKE N'### TEST RESTORE ###%'
+        AND d.source_database_id IS NULL
+
+  - metric_name: mssql_db_percent_growth_files_count
+    type: gauge
+    help: 'Database files (data and log) configured to autogrow by a percentage.'
+    values: [file_count]
+    query: |
+      SELECT COUNT(*) AS file_count
+      FROM sys.master_files AS f
+      INNER JOIN sys.databases AS d ON d.database_id = f.database_id
+      WHERE f.is_percent_growth = 1
+        AND d.name NOT LIKE N'### TEST RESTORE ###%'
+
+  # ---- Security -------------------------------------------------------------
+  - metric_name: mssql_sa_login_enabled
+    type: gauge
+    help: '1 when the sa login (principal_id 1) is enabled, otherwise 0.'
+    values: [enabled]
+    query: |
+      SELECT COUNT(*) AS enabled
+      FROM sys.server_principals AS p
+      WHERE p.principal_id = 1
+        AND p.is_disabled = 0
+
+  - metric_name: mssql_builtin_logins_count
+    type: gauge
+    help: 'Logins named BUILTIN* (Windows built-in groups).'
+    values: [login_count]
+    query: |
+      SELECT COUNT(*) AS login_count
+      FROM sys.server_principals AS p
+      WHERE p.name LIKE N'BUILTIN%'
+
+  - metric_name: mssql_risky_sp_configure_count
+    type: gauge
+    help: 'Risky sp_configure options currently enabled (xp_cmdshell, Ole Automation Procedures, Ad Hoc Distributed Queries, cross db ownership chaining, remote admin connections).'
+    values: [option_count]
+    query: |
+      SELECT COUNT(*) AS option_count
+      FROM sys.configurations AS c
+      WHERE c.name IN (N'xp_cmdshell', N'Ole Automation Procedures', N'Ad Hoc Distributed Queries',
+                       N'cross db ownership chaining', N'remote admin connections')
+        AND CAST(c.value_in_use AS int) = 1
+
+  - metric_name: mssql_startup_procedures_count
+    type: gauge
+    help: 'Procedures in master marked to execute at startup (excluding sp_ssis_startup).'
+    values: [proc_count]
+    query: |
+      SELECT COUNT(*) AS proc_count
+      FROM master.sys.procedures AS p
+      WHERE p.is_auto_executed = 1
+        AND p.name <> N'sp_ssis_startup'
+
+  # ---- Instance -------------------------------------------------------------
+  - metric_name: mssql_unusable_cpu_cores
+    type: gauge
+    help: 'Visible schedulers whose status is VISIBLE OFFLINE.'
+    values: [cores]
+    query: |
+      SELECT COUNT(*) AS cores
+      FROM sys.dm_os_schedulers AS s
+      WHERE s.scheduler_id < 255
+        AND s.status LIKE N'VISIBLE OFFLINE%'
+
+  - metric_name: mssql_sql_uptime_hours
+    type: gauge
+    help: 'Hours since the SQL Server instance started.'
+    values: [uptime_hours]
+    query: |
+      SELECT CAST(DATEDIFF(minute, s.sqlserver_start_time, GETDATE()) / 60.0 AS float) AS uptime_hours
+      FROM sys.dm_os_sys_info AS s
+
+  # ---- SQL Agent ------------------------------------------------------------
+  - metric_name: mssql_agent_jobs_not_owned_by_sa_count
+    type: gauge
+    help: 'SQL Agent jobs whose owner is not the sa login (principal_id 1).'
+    values: [job_count]
+    query: |
+      SELECT COUNT(*) AS job_count
+      FROM msdb.dbo.sysjobs AS j
+      WHERE j.owner_sid <> 0x01
+
+  # Running jobs (current Agent session) compared with their average successful
+  # job-outcome duration in sysjobhistory (run_duration is HHMMSS).
+  - metric_name: mssql_agent_long_running_jobs_count
+    type: gauge
+    help: 'Running SQL Agent jobs that have exceeded their allowed duration versus their average successful run.'
+    values: [job_count]
+    query: |
+      WITH avg_duration AS (
+          SELECT h.job_id,
+                 AVG(CAST((h.run_duration / 10000) * 3600
+                          + ((h.run_duration / 100) % 100) * 60
+                          + (h.run_duration % 100) AS float)) / 60.0 AS avg_minutes
+          FROM msdb.dbo.sysjobhistory AS h
+          WHERE h.step_id = 0
+            AND h.run_status = 1
+          GROUP BY h.job_id
+      ),
+      running AS (
+          SELECT a.job_id,
+                 DATEDIFF(second, a.start_execution_date, GETDATE()) / 60.0 AS running_minutes
+          FROM msdb.dbo.sysjobactivity AS a
+          WHERE a.session_id = (SELECT MAX(s.session_id) FROM msdb.dbo.syssessions AS s)
+            AND a.start_execution_date IS NOT NULL
+            AND a.stop_execution_date IS NULL
+      )
+      SELECT COUNT(*) AS job_count
+      FROM running AS r
+      INNER JOIN avg_duration AS d ON d.job_id = r.job_id
+      WHERE (d.avg_minutes <= 0.5 AND r.running_minutes > 5)
+         OR (d.avg_minutes > 0.5 AND d.avg_minutes <= 5 AND r.running_minutes > 15)
+         OR (d.avg_minutes > 5 AND r.running_minutes > d.avg_minutes * 1.5)

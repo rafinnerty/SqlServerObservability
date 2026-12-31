@@ -210,6 +210,27 @@ Grafana Unified Alerting is provisioned from `grafana/provisioning/alerting/` an
 
 Provisioned rules are read-only in the UI. To change a threshold, edit `alert-rules.yml` and run `docker compose restart grafana`. Note that rule templates use `.Labels` / `.Values` rather than `$labels`, because Grafana expands `$VARIABLES` from the environment inside provisioning files.
 
+### Configurable alerts and Daily Checks
+
+Which alert rules are active, and their thresholds, pending periods and severities, live in [`alerts.yml`](alerts.yml) next to `targets.yml`. `tools/render_targets.py` renders `grafana/provisioning/alerting/alert-rules.yml` from it, and only **enabled** rules are written there.
+
+The easiest way to change them is the **Alert Config** tab, [http://localhost:8080/alerts/config](http://localhost:8080/alerts/config). Tick the rules you want, adjust **threshold**, **for** and **severity**, then click **Save & Reload Grafana Alerts**. plan-bridge writes `alerts.yml`, regenerates `alert-rules.yml` and calls Grafana's alerting provisioning reload, and the banner reports the reload result. You can also edit `alerts.yml` by hand and run `python tools/render_targets.py`.
+
+The catalogue has 31 rules:
+
+- the **11 original rules** (instance down, Always On queues and synchronisation, unacknowledged failover, disk space, full backup overdue, suspect pages, failed Agent jobs, deadlock bursts, long blocking, sysadmin / securityadmin drift), all enabled by default;
+- **20 Daily Checks** modelled on [`Invoke-SqlEstateChecks_v2.ps1`](https://github.com/rafinnerty/dbastuff), collected by `sql_exporter/collectors/daily_checks.collector.yml`:
+  - *Backups*: differential backup overdue (26 h), log backup overdue (20 min), Type 7 / snapshot backups in the last 8 days;
+  - *Integrity*: DBCC CHECKDB overdue (7 days, from `DATABASEPROPERTYEX(name, 'LastGoodCheckDbTime')`), and DBCC CHECKDB overdue on an AG secondary (7 days, cert-signed opt-in);
+  - *Database health*: not ONLINE / read-only / standby (**enabled by default**, critical), AUTO_SHRINK, PAGE_VERIFY not CHECKSUM, TRUSTWORTHY, owner not sa, compatibility level below model, percent autogrowth;
+  - *Security*: sa login enabled, BUILTIN logins, risky sp_configure options, startup procedures;
+  - *Instance*: VISIBLE OFFLINE CPU cores, SQL Server restarted within 24 h;
+  - *SQL Agent*: jobs not owned by sa, jobs running longer than usual.
+
+Apart from **Database not ONLINE / read-only / standby**, the Daily Checks are **disabled by default**, so you opt into the ones that fit your estate. All of them use only the permissions `sql_exporter_mon` already has.
+
+**Elevated checks (certificate-signed, opt-in).** [`scripts/enable-elevated-checks.sql`](scripts/enable-elevated-checks.sql) creates the certificate `cert_sqlobs_elevated_checks`, the certificate-mapped login `sqlobs_elevated_cert_login` (no password, cannot log in, sysadmin only inside signed modules), and the read-only procedure `master.dbo.usp_observability_elevated_checks`. The procedure is signed with the certificate, the private key is then removed, and `sql_exporter_mon` gets **only EXECUTE** on it. It supports `checkdb_errorlog` (CHECKDB completions in the error log, for checks run on AG secondaries) and `checkdb_dbinfo` (`DBCC DBINFO` for builds older than SQL Server 2016 SP2 / 2017 CU9). After running it, tick **Elevated checks installed** on the Alert Config page (or set `elevated_checks_enabled: true`) before enabling a rule badged **Cert-Signed Opt-In**. Until the procedure exists, the secondary CHECKDB query returns no rows.
+
 ## Always On failover tracking
 
 A failover at 3 a.m. that nobody notices until the old primary's backups or Agent jobs quietly stop running is a classic DBA blind spot. plan-bridge tracks every change of primary replica, shows how long ago it happened, and keeps the alert firing until a person acknowledges it.
@@ -255,6 +276,7 @@ Acknowledging is local-only, like the rest of plan-bridge (see the security note
 | `GET /live-plan?target=sql1&session_id=<spid>[&plan_handle=0x…]` | The plan of a **running** request. It uses the in-flight actual plan from `sys.dm_exec_query_statistics_xml` (lightweight profiling, on by default since 2019) and falls back to the cached plan |
 | `GET /live-plan?target=sql1&plan_handle=0x…` | The cached plan for a plan handle (`sys.dm_exec_query_plan`, falling back to `dm_exec_text_query_plan`) |
 | `GET /deadlock?target=sql1[&ts=…]` | Deadlock Analyzer for a `system_health` deadlock graph, plus a `.xdl` download. Reads the in-memory `ring_buffer` target and `system_health*.xel`, deduplicated, so a new deadlock is available before the file target flushes |
+| `GET /alerts/config`, `GET/POST /api/alerts/config` | Alert Config page and API: enable, disable and tune alert rules (writes `alerts.yml`, renders `alert-rules.yml`, reloads Grafana alerting) |
 | `POST /alerts/webhook`, `GET /alerts` | The Grafana alert webhook receiver and the last 200 notifications (persisted in `alerts.json`) |
 | `GET /ag-failovers` | Always On failover tracker: current primary, failover status and how long ago, **Acknowledge Failover** form, full history |
 | `POST /ag-failovers/ack` | Acknowledge a failover. Takes `ag_name`, `failover_ts` and optional `ack_by`, `note`, as a form or JSON. Returns `303` back to the page, or JSON with `Accept: application/json`. Cross-site posts are refused |

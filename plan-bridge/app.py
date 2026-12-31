@@ -19,6 +19,9 @@ Endpoints
                                                    how long ago, acknowledgement form and history
   POST /ag-failovers/ack                        -> acknowledge an AG failover (form or JSON)
   GET /metrics                                  -> Prometheus metrics (mssql_ag_*failover*)
+  GET /alerts/config                            -> Alert Config page: enable/disable and tune alert rules
+  GET /api/alerts/config                        -> alert catalogue and current alerts.yml settings (JSON)
+  POST /api/alerts/config                       -> save alerts.yml, render alert-rules.yml, reload Grafana alerts
 
 plan-bridge has no built-in authentication. It binds to 127.0.0.1 on the host by
 default (BIND_HOST); put an authenticating reverse proxy in front of it before
@@ -44,6 +47,7 @@ from urllib.parse import parse_qs, urlsplit
 import pymssql
 
 import targets_config
+import alerts_config
 
 LOG = logging.getLogger("plan-bridge")
 
@@ -1235,6 +1239,7 @@ def _alert_from_json(item) -> dict | None:
         "labels": {str(k): str(v) for k, v in labels.items()},
         "summary": str(item.get("summary", "")),
         "startsAt": str(item.get("startsAt", "")),
+        "fingerprint": str(item.get("fingerprint", "") or ""),
     }
 
 
@@ -1299,6 +1304,7 @@ def record_alert_notification(payload: dict) -> int:
                 "labels": {str(k): str(v) for k, v in labels.items()},
                 "summary": str(ann.get("summary", "")),
                 "startsAt": str(a.get("startsAt", "")),
+                "fingerprint": str(a.get("fingerprint", "") or ""),
             })
             count += 1
         if count:
@@ -1307,10 +1313,8 @@ def record_alert_notification(payload: dict) -> int:
     return count
 
 
-def render_alerts_page() -> str:
+def _alert_rows(items: list[dict]) -> list[str]:
     e = html.escape
-    with ALERT_LOCK:
-        items = list(ALERT_LOG)
     rows = []
     for it in items:
         colour = "#f85149" if it["status"] == "firing" else "#3fb950"
@@ -1320,18 +1324,42 @@ def render_alerts_page() -> str:
                     + e(it["status"]) + "</td><td>" + e(it["alertname"]) + "</td><td>" + e(it["severity"])
                     + "</td><td>" + e(it["target"]) + "</td><td>" + e(it["summary"]) + "</td><td class=\"muted\">"
                     + e(extra) + "</td></tr>")
-    if not rows:
-        rows.append("<tr><td colspan=\"7\" class=\"muted\">No alert notifications received yet.</td></tr>")
-    body = ("<h1>Grafana alert notifications</h1>"
-            "<p class=\"muted\">Received on the provisioned default contact point (webhook to "
-            "<code>http://plan-bridge:8080/alerts/webhook</code>). Saved to <code>alerts.json</code> on the "
-            "<code>plan_bridge_data</code> volume, so the history survives restarts and rebuilds. Newest first, last "
-            + str(ALERT_LOG.maxlen) + ". Times are UTC.</p>"
-            "<table><thead><tr><th>Received</th><th>Status</th><th>Alert</th><th>Severity</th><th>Target</th>"
-            "<th>Summary</th><th>Labels</th></tr></thead><tbody>" + "".join(rows) + "</tbody></table>"
-            "<p><a href=\"http://localhost:3000/alerting/list\">Grafana alert rules</a> &middot; "
-            "<a href=\"/\">Plan Visualizer</a></p>")
-    return _page("Alert notifications", body)
+    return rows
+
+
+ALERTS_TABLE_HEAD = ("<table><thead><tr><th>Received</th><th>Status</th><th>Alert</th><th>Severity</th><th>Target</th>"
+                     "<th>Summary</th><th>Labels</th></tr></thead><tbody>")
+
+
+def render_alerts_page(show_all: bool = False) -> str:
+    """Default: only the alert instances that are firing now (the same set counted by
+    mssql_active_alerts). show_all=True (/alerts?all=1): the full notification history."""
+    nav = ("<p><a href=\"http://localhost:3000/alerting/list\">Grafana alert rules</a> &middot; "
+           "<a href=\"/alerts/config\">Alert Config</a> &middot; <a href=\"/\">Plan Visualizer</a></p>")
+    if show_all:
+        with ALERT_LOCK:
+            items = list(ALERT_LOG)
+        rows = _alert_rows(items) or ["<tr><td colspan=\"7\" class=\"muted\">No alert notifications received yet.</td></tr>"]
+        body = ("<h1>Grafana alert notification history</h1>"
+                "<p class=\"muted\">Every notification received on the provisioned default contact point (webhook to "
+                "<code>http://plan-bridge:8080/alerts/webhook</code>), firing and resolved. Saved to <code>alerts.json</code> "
+                "on the <code>plan_bridge_data</code> volume, so the history survives restarts and rebuilds. Newest first, last "
+                + str(ALERT_LOG.maxlen) + ". Times are UTC. <a href=\"/alerts\">Show only firing alerts</a>.</p>"
+                + ALERTS_TABLE_HEAD + "".join(rows) + "</tbody></table>" + nav)
+        return _page("Alert notification history", body)
+    active = active_alert_instances()
+    if active:
+        table = ALERTS_TABLE_HEAD + "".join(_alert_rows(active)) + "</tbody></table>"
+    else:
+        table = "<div class=\"flash\">No active firing alerts.</div>"
+    body = ("<h1>Active firing alerts</h1>"
+            "<p class=\"muted\">Only alerts that are firing now: one row per alert instance whose latest notification "
+            "from Grafana (webhook to <code>http://plan-bridge:8080/alerts/webhook</code>) is <b>firing</b>. "
+            "This is the same set counted by the <b>Active Alerts</b> card on the Overview dashboard. "
+            "Currently firing: <b>" + str(len(active)) + "</b>. Times are UTC. "
+            "<a href=\"/alerts?all=1\">Show full notification history (including resolved)</a>.</p>"
+            + table + nav)
+    return _page("Active firing alerts", body)
 
 
 # ---------------------------------------------------------------------------
@@ -1383,6 +1411,10 @@ AG_METRICS = {
         "counter", "Number of failover events plan-bridge knows about for the availability group."),
     "mssql_ag_failover_poll_up": (
         "gauge", "1 if plan-bridge's last Always On poll of the target succeeded, else 0."),
+    "mssql_active_alerts": (
+        "gauge", "Grafana alert instances whose latest webhook notification is firing, from plan-bridge's saved alert history."),
+    "mssql_alert_rules_enabled": (
+        "gauge", "Number of Grafana alert rules enabled in alerts.yml."),
 }
 
 # Map values of the hadr replica state, used only when an event has no <text>.
@@ -1834,6 +1866,48 @@ def acknowledge_failover(ag_name: str, failover_ts: str, ack_by: str = "", note:
         return dict(target)
 
 
+def _alert_identity(item: dict) -> str:
+    """Stable identity of one alert instance: Grafana's fingerprint when the webhook
+    carried one, otherwise the rule uid plus its labels."""
+    fp = item.get("fingerprint") or ""
+    if fp:
+        return "fp:" + fp
+    labels = dict(item.get("labels") or {})
+    uid = labels.get("__alert_rule_uid__", "")
+    return "lbl:" + uid + ":" + json.dumps(sorted(labels.items()))
+
+
+def active_alert_instances() -> list[dict]:
+    """Alert instances whose most recent notification (in the saved webhook history)
+    has status "firing". Newest first in ALERT_LOG, so the first notification seen
+    for an identity is its latest status."""
+    with ALERT_LOCK:
+        items = list(ALERT_LOG)
+    latest: dict[str, dict] = {}
+    for item in items:
+        key = _alert_identity(item)
+        if key not in latest:
+            latest[key] = item
+    return [item for item in latest.values() if item.get("status") == "firing"]
+
+
+def enabled_alert_rules_count() -> int:
+    """Number of alert rules enabled in alerts.yml (elevated rules only count when
+    elevated_checks_enabled is true)."""
+    try:
+        cfg = alerts_config.load_alerts_config(alerts_config_path())
+    except Exception:
+        return 0
+    n = 0
+    for uid, vals in cfg["alerts"].items():
+        if not vals.get("enabled"):
+            continue
+        if alerts_config.CATALOG_BY_UID[uid]["requires_elevated"] and not cfg["elevated_checks_enabled"]:
+            continue
+        n += 1
+    return n
+
+
 def _prom_label(value: str) -> str:
     return str(value).replace("\\", "\\\\").replace("\n", "\\n").replace('"', '\\"')
 
@@ -1858,6 +1932,8 @@ def render_metrics(state: dict, now: datetime, targets: dict | None = None, prim
     for target, info in sorted((targets or {}).items()):
         samples["mssql_ag_failover_poll_up"].append('{target="' + _prom_label(target) + '"} '
                                                      + ("1" if info.get("ok") else "0"))
+    samples["mssql_active_alerts"] = [" " + str(len(active_alert_instances()))]
+    samples["mssql_alert_rules_enabled"] = [" " + str(enabled_alert_rules_count())]
     for name, (kind, help_text) in AG_METRICS.items():
         lines.append(f"# HELP {name} {help_text}")
         lines.append(f"# TYPE {name} {kind}")
@@ -1979,6 +2055,223 @@ def ag_failover_worker() -> None:  # pragma: no cover - background thread
         time.sleep(AG_POLL_SECONDS)
 
 
+
+# ---------------------------------------------------------------------------
+# Alert Config: choose which Grafana alert rules are enabled and tune them
+#   GET  /alerts/config       -> HTML form (grouped by category)
+#   GET  /api/alerts/config   -> JSON catalogue + current settings from alerts.yml
+#   POST /api/alerts/config   -> validate, write alerts.yml, render alert-rules.yml,
+#                               reload Grafana alerting provisioning
+# ---------------------------------------------------------------------------
+ALERT_CONFIG_LOCK = threading.Lock()
+MAX_ALERT_CONFIG_BYTES = 256 * 1024
+
+
+def alerts_config_path() -> str:
+    explicit = os.environ.get("ALERTS_CONFIG_FILE", "").strip()
+    if explicit:
+        return explicit
+    for candidate in ("/config/alerts.yml", os.path.join(APP_DIR, "..", "alerts.yml")):
+        if os.path.exists(candidate):
+            return os.path.abspath(candidate)
+    return "/config/alerts.yml"
+
+
+def alert_rules_path() -> str:
+    explicit = os.environ.get("ALERT_RULES_FILE", "").strip()
+    if explicit:
+        return explicit
+    for candidate in ("/config/alert-rules.yml",
+                      os.path.join(APP_DIR, "..", "grafana", "provisioning", "alerting", "alert-rules.yml")):
+        if os.path.exists(candidate):
+            return os.path.abspath(candidate)
+    return "/config/alert-rules.yml"
+
+
+def grafana_internal_url() -> str:
+    return (os.environ.get("GRAFANA_INTERNAL_URL", "").strip() or "http://grafana:3000").rstrip("/")
+
+
+def reload_grafana_alerting() -> dict:
+    """POST Grafana's alerting provisioning reload with the Grafana admin credentials."""
+    import base64
+    import urllib.error
+    import urllib.request
+
+    user = os.environ.get("GF_SECURITY_ADMIN_USER", "").strip() or "admin"
+    password = read_secret("GF_SECURITY_ADMIN_PASSWORD")
+    url = grafana_internal_url() + "/api/admin/provisioning/alerting/reload"
+    if not password:
+        return {"ok": False, "status": None,
+                "message": "Grafana admin password is not available to plan-bridge (GF_SECURITY_ADMIN_PASSWORD). "
+                           "Files were saved; run: docker compose restart grafana"}
+    req = urllib.request.Request(url, data=b"", method="POST")
+    token = base64.b64encode(f"{user}:{password}".encode("utf-8")).decode("ascii")
+    req.add_header("Authorization", "Basic " + token)
+    req.add_header("Content-Type", "application/json")
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            status = resp.status
+            body = resp.read(2000).decode("utf-8", "replace").strip()
+        return {"ok": 200 <= status < 300, "status": status,
+                "message": f"Grafana alerting reload returned HTTP {status}" + (f": {body}" if body else "")}
+    except urllib.error.HTTPError as exc:
+        detail = exc.read(500).decode("utf-8", "replace").strip()
+        return {"ok": False, "status": exc.code,
+                "message": f"Grafana alerting reload returned HTTP {exc.code}" + (f": {detail}" if detail else "")
+                           + ". Files were saved; run: docker compose restart grafana"}
+    except Exception as exc:  # network errors
+        return {"ok": False, "status": None,
+                "message": f"Could not reach Grafana at {url}: {exc}. Files were saved; run: docker compose restart grafana"}
+
+
+def save_alerts_config(doc: dict, reload: bool = True) -> dict:
+    with ALERT_CONFIG_LOCK:
+        current = alerts_config.load_alerts_config(alerts_config_path())
+        cfg = alerts_config.normalise_config(doc, base=current)
+        alerts_text = alerts_config.dump_alerts_yaml(cfg)
+        rules_text = alerts_config.render_alert_rules_yml(cfg)
+        apath, rpath = alerts_config_path(), alert_rules_path()
+        for p in (apath, rpath):
+            if not os.path.exists(p):
+                raise BridgeError(500, "Alert configuration file missing",
+                                  f"{p} is not mounted into plan-bridge. Check the volumes in docker-compose.yml.")
+            if not os.access(p, os.W_OK):
+                raise BridgeError(500, "Alert configuration file not writable",
+                                  f"{p} is not writable by plan-bridge.")
+        alerts_config.atomic_write(apath, alerts_text)
+        alerts_config.atomic_write(rpath, rules_text)
+    enabled = sum(1 for v in cfg["alerts"].values() if v["enabled"])
+    result = {"status": "ok", "enabled_rules": enabled, "total_rules": len(cfg["alerts"]),
+              "config": alerts_config.public_catalog(cfg)}
+    result["grafana_reload"] = reload_grafana_alerting() if reload else {"ok": None, "status": None, "message": "reload skipped"}
+    LOG.info("alert config saved: %d/%d rules enabled; %s", enabled, len(cfg["alerts"]),
+             result["grafana_reload"]["message"])
+    return result
+
+
+ALERT_CONFIG_CSS = """
+ .ac-toolbar{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:12px 0 6px}
+ .ac-toolbar button{cursor:pointer;border:0;font-size:14px}
+ table.ac input[type=number], table.ac input[type=text], table.ac select{background:#0d1117;color:#e6edf3;border:1px solid #30363d;border-radius:6px;padding:4px 6px}
+ table.ac input[type=number]{width:90px} table.ac input.dur{width:64px}
+ table.ac input[type=checkbox]{width:18px;height:18px;accent-color:#1f6feb}
+ table.ac td.uid{font:12px ui-monospace,Consolas,monospace;color:#8b949e}
+ .badge.lp{background:#3fb95022;color:#3fb950;border:1px solid #3fb950}
+ .badge.cert{background:#d2992222;color:#e3b341;border:1px solid #d29922}
+ .badge.off{background:#21262d;color:#8b949e;border:1px solid #30363d}
+ .flash.err{background:#2d1b1b;border-color:#f85149;color:#f85149}
+ .elev{background:#161b22;border:1px solid #2a323c;border-radius:8px;padding:10px 14px;margin:10px 0}
+ .desc{color:#8b949e;font-size:12px;margin-top:2px;max-width:520px}
+"""
+
+
+def render_alert_config_page() -> str:
+    e = html.escape
+    error = ""
+    try:
+        cfg = alerts_config.load_alerts_config(alerts_config_path())
+        data = alerts_config.public_catalog(cfg)
+    except alerts_config.AlertsConfigError as exc:
+        data = alerts_config.public_catalog(alerts_config.default_config())
+        error = str(exc)
+    sections = []
+    for cat in data["categories"]:
+        rules = [r for r in data["rules"] if r["category"] == cat]
+        if not rules:
+            continue
+        rows = []
+        for r in rules:
+            uid = e(r["uid"], quote=True)
+            if r["requires_elevated"]:
+                badge = "<span class=\"badge cert\">Cert-Signed Opt-In</span>"
+            else:
+                badge = "<span class=\"badge lp\">Least-Privilege</span>"
+            op = {"gt": "&gt;", "lt": "&lt;", "gte": "&ge;", "lte": "&le;"}[r["operator"]]
+            unit = (" " + e(r["threshold_unit"])) if r["threshold_unit"] else ""
+            dis = " disabled" if (r["requires_elevated"] and not data["elevated_checks_enabled"]) else ""
+            rows.append(
+                "<tr data-uid=\"" + uid + "\" data-elevated=\"" + ("1" if r["requires_elevated"] else "0") + "\">"
+                "<td><input type=\"checkbox\" class=\"en\"" + (" checked" if r["enabled"] else "") + dis + "></td>"
+                "<td><b>" + e(r["title"]) + "</b> " + badge + "<div class=\"uid\">" + e(r["uid"]) + "</div>"
+                "<div class=\"desc\">" + e(r["description"].replace("{{ .Labels.target }}", "target")) + "</div>"
+                + ("<div class=\"desc\">" + e(r["elevated_note"]) + "</div>" if r["requires_elevated"] else "")
+                + "</td>"
+                "<td>" + op + " <input type=\"number\" class=\"thr\" min=\"0\" step=\"any\" value=\""
+                + e(alerts_config.fmt_num(r["threshold"]), quote=True) + "\">" + unit + "</td>"
+                "<td><input type=\"text\" class=\"dur forv\" maxlength=\"8\" value=\"" + e(r["for"], quote=True) + "\"></td>"
+                "<td><select class=\"sev\">" + "".join(
+                    "<option value=\"" + s + "\"" + (" selected" if s == r["severity"] else "") + ">" + s + "</option>"
+                    for s in data["severities"]) + "</select></td>"
+                "</tr>")
+        sections.append("<h2>" + e(cat) + "</h2><table class=\"ac\"><thead><tr><th>Enabled</th><th>Rule</th>"
+                        "<th>Threshold</th><th>For</th><th>Severity</th></tr></thead><tbody>"
+                        + "".join(rows) + "</tbody></table>")
+    enabled = sum(1 for r in data["rules"] if r["enabled"])
+    flash = ("<div class=\"flash err\">alerts.yml could not be read, showing defaults: " + e(error) + "</div>") if error else ""
+    script = """
+<script>
+(function(){
+  var banner = document.getElementById('ac-banner');
+  var elev = document.getElementById('elevated');
+  function show(msg, ok){ banner.style.display='block'; banner.className = ok ? 'flash' : 'flash err'; banner.textContent = msg; }
+  function syncElevated(){
+    document.querySelectorAll('tr[data-elevated="1"] input.en').forEach(function(cb){
+      cb.disabled = !elev.checked; if (!elev.checked) cb.checked = false;
+    });
+  }
+  elev.addEventListener('change', syncElevated); syncElevated();
+  document.getElementById('ac-save').addEventListener('click', function(){
+    var payload = {elevated_checks_enabled: elev.checked, alerts: {}};
+    var bad = null;
+    document.querySelectorAll('tr[data-uid]').forEach(function(tr){
+      var thr = tr.querySelector('input.thr').value.trim();
+      payload.alerts[tr.getAttribute('data-uid')] = {
+        enabled: tr.querySelector('input.en').checked,
+        threshold: thr === '' ? null : Number(thr),
+        'for': tr.querySelector('input.forv').value.trim(),
+        severity: tr.querySelector('select.sev').value
+      };
+      if (thr === '' || isNaN(Number(thr))) bad = tr.getAttribute('data-uid') + ': threshold must be a number';
+    });
+    if (bad) { show(bad, false); return; }
+    var btn = document.getElementById('ac-save'); btn.disabled = true;
+    fetch(new URL('../api/alerts/config', location.href).pathname, {method:'POST', headers:{'Content-Type':'application/json','Accept':'application/json'}, body: JSON.stringify(payload)})
+      .then(function(r){ return r.json().then(function(j){ return {status:r.status, body:j}; }); })
+      .then(function(res){
+        btn.disabled = false;
+        if (res.status !== 200) { show('Not saved (' + res.status + '): ' + (res.body.detail || res.body.error || 'error'), false); return; }
+        var g = res.body.grafana_reload || {};
+        show('Saved alerts.yml and rendered alert-rules.yml (' + res.body.enabled_rules + ' of ' + res.body.total_rules + ' rules enabled). ' + (g.message || ''), !!g.ok);
+      })
+      .catch(function(err){ btn.disabled = false; show('Save failed: ' + err, false); });
+  });
+})();
+</script>
+"""
+    body = ("<header><h1>Alert Config</h1><div class=\"nav muted\">"
+            "<a href=\"http://localhost:3000/alerting/list\">Grafana alert rules</a>"
+            "<a href=\"/alerts\">Alert notifications</a><a href=\"/ag-failovers\">Failovers</a>"
+            "<a href=\"/\">Plan Visualizer</a></div></header>"
+            "<div id=\"ac-banner\" class=\"flash\" style=\"display:none\"></div>" + flash
+            + "<p class=\"muted\">Choose which alert rules Grafana evaluates and tune their threshold, pending period "
+            "(<code>for</code>: <code>0s</code>, <code>30s</code>, <code>5m</code>, <code>1h</code>) and severity. "
+            "<b>Save &amp; Reload Grafana Alerts</b> writes <code>alerts.yml</code>, regenerates "
+            "<code>grafana/provisioning/alerting/alert-rules.yml</code> with only the enabled rules, and asks Grafana "
+            "to reload its alerting provisioning. Currently <b>" + str(enabled) + " of " + str(len(data["rules"]))
+            + "</b> rules are enabled. Daily Checks come from <code>Invoke-SqlEstateChecks_v2.ps1</code>; most are off "
+            "until you opt in.</p>"
+            "<div class=\"elev\"><label><input type=\"checkbox\" id=\"elevated\""
+            + (" checked" if data["elevated_checks_enabled"] else "") + "> <b>Elevated checks installed</b></label> "
+            "<span class=\"muted\">Tick only after running <code>scripts/enable-elevated-checks.sql</code> "
+            "(certificate-signed <code>master.dbo.usp_observability_elevated_checks</code>). Rules badged "
+            "<span class=\"badge cert\">Cert-Signed Opt-In</span> can only be enabled while this is ticked; everything "
+            "badged <span class=\"badge lp\">Least-Privilege</span> works with the standard "
+            "<code>sql_exporter_mon</code> login.</span></div>"
+            "<div class=\"ac-toolbar\"><button class=\"btn\" id=\"ac-save\" type=\"button\">Save &amp; Reload Grafana Alerts</button></div>"
+            + "".join(sections) + SECURITY_NOTE_HTML + script)
+    return _page("Alert Config", body).replace("</style>", ALERT_CONFIG_CSS + "</style>", 1)
+
 def same_origin_ok(headers) -> bool:
     """Reject cross-site form posts (CSRF): a browser always sends Origin and/or
     Sec-Fetch-Site on POST; curl and scripts send neither."""
@@ -2029,7 +2322,8 @@ class Handler(BaseHTTPRequestHandler):
                     "password_configured": bool(SQL_PASSWORD),
                     "alerts_file": alert_log_path(),
                     "endpoints": ["/", "/plan", "/live-plan", "/deadlock", "/deadlock/download", "/alerts",
-                                  "POST /alerts/webhook", "/ag-failovers", "POST /ag-failovers/ack", "/metrics"],
+                                  "POST /alerts/webhook", "/ag-failovers", "POST /ag-failovers/ack", "/metrics",
+                                  "/alerts/config", "GET|POST /api/alerts/config"],
                     "data_dir": data_dir(),
                 }))
             elif path == "/":
@@ -2043,7 +2337,16 @@ class Handler(BaseHTTPRequestHandler):
                 info = fetch_live_plan(target, sid, handle)
                 self.send_body(200, "text/html; charset=utf-8", render_live_plan_page(info))
             elif path == "/alerts":
-                self.send_body(200, "text/html; charset=utf-8", render_alerts_page())
+                show_all = (parse_qs(url.query).get("all") or ["0"])[0].lower() in ("1", "true", "yes")
+                self.send_body(200, "text/html; charset=utf-8", render_alerts_page(show_all))
+            elif path == "/alerts/config":
+                self.send_body(200, "text/html; charset=utf-8", render_alert_config_page())
+            elif path == "/api/alerts/config":
+                try:
+                    cfg = alerts_config.load_alerts_config(alerts_config_path())
+                except alerts_config.AlertsConfigError as exc:
+                    raise BridgeError(500, "alerts.yml is invalid", str(exc))
+                self.send_body(200, "application/json", json.dumps(alerts_config.public_catalog(cfg)))
             elif path == "/ag-failovers":
                 cache = poll_ag_failovers(max_age=AG_POLL_SECONDS)
                 flash = "Failover acknowledged." if "acked=1" in (url.query or "") else ""
@@ -2087,6 +2390,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/ag-failovers/ack":
             self.handle_ack()
             return
+        if path == "/api/alerts/config":
+            self.handle_alert_config()
+            return
         try:
             if path != "/alerts/webhook":
                 raise BridgeError(404, "Not found", "Only POST /alerts/webhook and POST /ag-failovers/ack are accepted.")
@@ -2101,6 +2407,32 @@ class Handler(BaseHTTPRequestHandler):
             count = record_alert_notification(payload)
             self.send_body(200, "application/json", json.dumps({"status": "ok", "alerts": count}))
         except BridgeError as err:
+            self.send_body(err.status, "application/json", json.dumps({"status": "error", "error": err.title,
+                                                                         "detail": err.detail}))
+
+    def handle_alert_config(self):
+        try:
+            if not same_origin_ok(self.headers):
+                raise BridgeError(403, "Cross-site request refused",
+                                  "Change alert settings from the Alert Config page itself.")
+            length = int(self.headers.get("Content-Length") or 0)
+            if length <= 0 or length > MAX_ALERT_CONFIG_BYTES:
+                raise BridgeError(413 if length > 0 else 400, "Invalid body size",
+                                  f"Body must be 1..{MAX_ALERT_CONFIG_BYTES} bytes.")
+            try:
+                doc = json.loads(self.rfile.read(length).decode("utf-8"))
+            except (ValueError, UnicodeDecodeError):
+                raise BridgeError(400, "Invalid JSON", "The body is not valid JSON.")
+            if not isinstance(doc, dict):
+                raise BridgeError(400, "Invalid JSON", "Expected a JSON object.")
+            result = save_alerts_config(doc)
+            self.send_body(200, "application/json", json.dumps(result))
+        except alerts_config.AlertsConfigError as err:
+            self.send_body(400, "application/json", json.dumps({"status": "error", "error": "Invalid alert configuration",
+                                                                 "detail": str(err)}))
+        except (BridgeError, ValueError) as err:
+            if not isinstance(err, BridgeError):
+                err = BridgeError(400, "Invalid request", "Content-Length must be a number.")
             self.send_body(err.status, "application/json", json.dumps({"status": "error", "error": err.title,
                                                                          "detail": err.detail}))
 

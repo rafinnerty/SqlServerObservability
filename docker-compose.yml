@@ -131,6 +131,9 @@ services:
       PLAN_BRIDGE_LISTEN_PORT: "8080"
       PLAN_BRIDGE_DATA_DIR: /data
       TARGETS_FILE: /app/targets.yml
+      ALERTS_CONFIG_FILE: /config/alerts.yml
+      ALERT_RULES_FILE: /config/alert-rules.yml
+      GRAFANA_INTERNAL_URL: http://grafana:3000
     # No built-in login: keep BIND_HOST=127.0.0.1 or use docker-compose.prod.yml (Caddy + auth).
     ports:
       - "${BIND_HOST:-127.0.0.1}:${PLAN_BRIDGE_PORT:-8080}:8080"
@@ -140,6 +143,10 @@ services:
       - plan_bridge_data:/data
       # The servers plan-bridge may query (single source of truth, read-only).
       - ./targets.yml:/app/targets.yml:ro
+      # Alert Config page (/alerts/config): reads and writes alerts.yml and rewrites the
+      # provisioned Grafana alert rules, which Grafana then reloads.
+      - ./alerts.yml:/config/alerts.yml
+      - ./grafana/provisioning/alerting/alert-rules.yml:/config/alert-rules.yml
     mem_limit: ${PLAN_BRIDGE_MEM_LIMIT:-512m}
     cpus: ${PLAN_BRIDGE_CPUS:-0.50}
     healthcheck:

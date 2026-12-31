@@ -160,6 +160,18 @@
       "tooltip": "plan-bridge: Always On failover tracker (acknowledge failovers here)",
       "asDropdown": false,
       "tags": []
+    },
+    {
+      "title": "Alert Config",
+      "type": "link",
+      "url": "http://localhost:8080/alerts/config",
+      "icon": "external link",
+      "keepTime": false,
+      "includeVars": false,
+      "targetBlank": true,
+      "tooltip": "plan-bridge: choose which alert rules are enabled and tune their thresholds",
+      "asDropdown": false,
+      "tags": []
     }
   ],
   "templating": {

@@ -161,6 +161,18 @@
       "tooltip": "plan-bridge: Always On failover tracker (acknowledge failovers here)",
       "asDropdown": false,
       "tags": []
+    },
+    {
+      "title": "Alert Config",
+      "type": "link",
+      "url": "http://localhost:8080/alerts/config",
+      "icon": "external link",
+      "keepTime": false,
+      "includeVars": false,
+      "targetBlank": true,
+      "tooltip": "plan-bridge: choose which alert rules are enabled and tune their thresholds",
+      "asDropdown": false,
+      "tags": []
     }
   ],
   "annotations": {
@@ -515,7 +527,7 @@
       "gridPos": {
         "x": 0,
         "y": 2,
-        "w": 12,
+        "w": 8,
         "h": 2
       },
       "links": [
@@ -634,9 +646,9 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 12,
+        "x": 8,
         "y": 2,
-        "w": 12,
+        "w": 8,
         "h": 2
       },
       "links": [
@@ -739,6 +751,116 @@
             ]
           }
         ]
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "auto",
+        "justifyMode": "auto",
+        "wideLayout": true,
+        "showPercentChange": false,
+        "text": {
+          "titleSize": 12,
+          "valueSize": 20
+        }
+      }
+    },
+    {
+      "id": 15,
+      "type": "stat",
+      "title": "Active Alerts",
+      "description": "Grafana alert instances that are firing now (mssql_active_alerts from plan-bridge, based on the alert notifications Grafana sends to plan-bridge's webhook). Green OK when nothing is firing; red with the count when one or more alerts are firing. Click to view the alert notifications or to choose and tune alert rules.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 2,
+        "w": 8,
+        "h": 2
+      },
+      "links": [
+        {
+          "title": "View Alerts",
+          "url": "http://localhost:8080/alerts",
+          "targetBlank": true
+        },
+        {
+          "title": "Configure Alerts",
+          "url": "http://localhost:8080/alerts/config",
+          "targetBlank": true
+        }
+      ],
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "max(mssql_active_alerts)",
+          "legendFormat": "Active alerts",
+          "instant": true,
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": " firing",
+          "noValue": "n/a",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "OK",
+                  "color": "green",
+                  "index": 0
+                }
+              }
+            }
+          ],
+          "links": [
+            {
+              "title": "View Alerts",
+              "url": "http://localhost:8080/alerts",
+              "targetBlank": true
+            },
+            {
+              "title": "Configure Alerts",
+              "url": "http://localhost:8080/alerts/config",
+              "targetBlank": true
+            }
+          ],
+          "decimals": 0
+        },
+        "overrides": []
       },
       "options": {
         "reduceOptions": {
