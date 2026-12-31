@@ -68,7 +68,7 @@
       "tags": []
     },
     {
-      "title": "Storage",
+      "title": "Databases & Storage",
       "type": "link",
       "url": "/d/storage-capacity-trending",
       "icon": "dashboard",
@@ -916,7 +916,7 @@
           "sort": "desc"
         }
       },
-      "description": "Free space per volume (windows_logical_disk_free_bytes / node_filesystem_avail_bytes). See the Storage tab for SQL Server data and log file growth."
+      "description": "Free space per volume (windows_logical_disk_free_bytes / node_filesystem_avail_bytes). See the Databases & Storage tab for SQL Server data and log file growth."
     },
     {
       "id": 11,

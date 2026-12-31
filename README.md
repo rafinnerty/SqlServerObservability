@@ -21,7 +21,7 @@ Built and tested against a Hyper-V SQL Server 2025 lab: **sql1** and **sql2** in
 
 ## Dashboard tabs
 
-Every dashboard has the same top tab bar: **Overview · Live Activity · Query Store · Index & Stats · Storage · Always On · Ops & Deadlocks · Security · Host OS · Alerts · Plan Visualizer · Failovers**. The top KPI cards on each dashboard are kept compact.
+Every dashboard has the same top tab bar: **Overview · Live Activity · Query Store · Index & Stats · Databases & Storage · Always On · Ops & Deadlocks · Security · Host OS · Alerts · Plan Visualizer · Failovers**. The top KPI cards on each dashboard are kept compact.
 
 | Tab | What it answers | Screenshot |
 | --- | --- | --- |
@@ -29,7 +29,7 @@ Every dashboard has the same top tab bar: **Overview · Live Activity · Query S
 | **Live Activity** | What's running right now (sp_WhoIsActive style)? Shows running requests with waits, CPU, reads, TempDB MB and memory grant requested / granted / used. Also covers the recursive **blocking chain** (head blocker → victims), workspace memory grants (pending = `RESOURCE_SEMAPHORE`) and TempDB task space. **Analyze Live Plan** on any row opens the in-flight plan | [02-live-activity](docs/screenshots/02-live-activity.png) |
 | **Query Store** | Top N (3 / 5 / 10 / 20) expensive queries by CPU, duration or reads; per-query trends; multi-plan regressions; one-click **Analyze** of the stored plan | [03-query-store](docs/screenshots/03-query-store.png) |
 | **Index & Stats** | Uptime banner (index usage DMVs reset on restart, so it warns you before you drop a "month-end" index), stale statistics vs the 2016+ dynamic threshold, unused write-heavy indexes, hot-page lock and latch contention, and filtered missing-index candidates with a `CREATE INDEX` preview | [04-index-statistics](docs/screenshots/04-index-statistics.png) |
-| **Storage** | OS volume free % plus a 30-day "days until full" forecast (`predict_linear`), file sizes, VLFs, log reuse waits, TempDB breakdown | [05-storage](docs/screenshots/05-storage.png) |
+| **Databases & Storage** | One **Database Health Summary** row per database: state, recovery model, data and log sizes, last full and log backups, last good DBCC CHECKDB and its age, log reuse wait, VLFs, compatibility level, owner and configuration flags. Also OS volume free % plus a 30-day "days until full" forecast (`predict_linear`), file sizes, VLFs, log reuse waits, TempDB breakdown | [05-storage](docs/screenshots/05-storage.png) |
 | **Always On** | **AG Failover Status** and **Last AG Failover** KPIs (click through to acknowledge; same colours as Overview: green OK / None, red while a failover is unacknowledged, orange labelled Acked once acknowledged), replica roles and topology, sync state and health, failover readiness, **estimated RTO** (`redo_queue / redo_rate`) and **RPO** (`last_commit_time` lag), send / redo queues and rates | [06-always-on](docs/screenshots/06-always-on.png) |
 | **Ops & Deadlocks** | Agent job failures, backup freshness, deadlocks (with the Deadlock Analyzer), live blocking cycles before a victim is killed, failed logins and critical errors from Extended Events, memory clerks, config drift, suspect pages | [07-ops-deadlocks](docs/screenshots/07-ops-deadlocks.png) |
 | **Security** | `sysadmin` / `securityadmin` membership plus a trend line (drift), SQL logins with `CHECK_POLICY` / `CHECK_EXPIRATION` OFF, orphaned users, and failed-login spikes per 5 minutes | [08-security](docs/screenshots/08-security.png) |
@@ -45,7 +45,7 @@ Every dashboard has the same top tab bar: **Overview · Live Activity · Query S
 | ![Overview](docs/screenshots/01-overview.png) | ![Index & Statistics Health](docs/screenshots/04-index-statistics.png) |
 | ![Always On AG Deep-Dive](docs/screenshots/06-always-on.png) | ![Security & sysadmin Drift Watch](docs/screenshots/08-security.png) |
 | ![Alert rules](docs/screenshots/09-alert-rules.png) | ![Live plan in plan_visualizer_v4](docs/screenshots/10-live-plan.png) |
-| ![Ops & Deadlocks](docs/screenshots/07-ops-deadlocks.png) | ![Storage](docs/screenshots/05-storage.png) |
+| ![Ops & Deadlocks](docs/screenshots/07-ops-deadlocks.png) | ![Databases & Storage](docs/screenshots/05-storage.png) |
 
 </details>
 

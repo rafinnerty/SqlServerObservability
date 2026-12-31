@@ -1,12 +1,13 @@
 {
   "uid": "storage-capacity-trending",
-  "title": "SQL Server Storage, Disk & TempDB Trending",
-  "description": "OS volume free space, disk exhaustion forecast, database file growth, transaction log VLFs and tempdb space, collected by sql_exporter (sqlserver_storage collector).",
+  "title": "SQL Server Databases & Storage",
+  "description": "Per-database health (state, recovery, backups, DBCC CHECKDB, log reuse, VLFs and configuration), followed by OS volume free space, disk exhaustion forecast, database file growth and tempdb space.",
   "tags": [
     "sql-server",
     "storage",
     "capacity",
-    "tempdb"
+    "tempdb",
+    "databases"
   ],
   "timezone": "browser",
   "editable": true,
@@ -67,7 +68,7 @@
       "tags": []
     },
     {
-      "title": "Storage",
+      "title": "Databases & Storage",
       "type": "link",
       "url": "/d/storage-capacity-trending",
       "icon": "dashboard",
@@ -167,7 +168,7 @@
     "list": [
       {
         "name": "target",
-        "label": "SQL Server",
+        "label": "SQL Server (metrics)",
         "type": "query",
         "datasource": {
           "type": "prometheus",
@@ -196,10 +197,635 @@
         "options": [],
         "hide": 0,
         "regex": ""
+      },
+      {
+        "name": "ds",
+        "label": "SQL Server (tables)",
+        "type": "datasource",
+        "query": "mssql",
+        "regex": "/^SQL Server - /",
+        "refresh": 1,
+        "current": {},
+        "hide": 0
       }
     ]
   },
   "panels": [
+    {
+      "id": 8,
+      "type": "row",
+      "title": "Database Health Summary",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 9,
+      "type": "table",
+      "title": "Database Health Summary",
+      "description": "One row per database on the SQL Server selected in SQL Server (tables), user databases first. The metrics variable filters only the storage charts below. Backup and CHECKDB times are local server time; on an AG check the primary. tempdb backups and CHECKDB are not applicable.",
+      "datasource": {
+        "type": "mssql",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 1,
+        "w": 24,
+        "h": 9
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "mssql",
+            "uid": "${ds}"
+          },
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true,
+          "rawSql": "-- One row per database on the selected SQL Server.\n-- Needs SELECT on msdb.dbo.backupset and VIEW SERVER STATE (sys.dm_db_log_info).\n-- All timestamps are local server time. tempdb backups and CHECKDB are not applicable.\n;WITH files AS (\n    SELECT mf.database_id,\n           SUM(CASE WHEN mf.type <> 1 THEN CAST(mf.size AS bigint) ELSE 0 END) AS data_pages,\n           SUM(CASE WHEN mf.type = 1 THEN CAST(mf.size AS bigint) ELSE 0 END) AS log_pages\n    FROM sys.master_files AS mf\n    GROUP BY mf.database_id\n),\nbackups AS (\n    SELECT bs.database_name,\n           MAX(CASE WHEN bs.type = 'D' THEN bs.backup_finish_date END) AS last_full,\n           MAX(CASE WHEN bs.type = 'L' THEN bs.backup_finish_date END) AS last_log\n    FROM msdb.dbo.backupset AS bs\n    WHERE bs.type IN ('D', 'L')\n    GROUP BY bs.database_name\n)\nSELECT\n    d.name                    AS database_name,\n    d.state_desc              AS [state],\n    d.recovery_model_desc     AS recovery_model,\n    CAST(ROUND(f.data_pages / 128.0, 1) AS decimal(18, 1)) AS data_mb,\n    CAST(ROUND(f.log_pages / 128.0, 1) AS decimal(18, 1))  AS log_mb,\n    CASE WHEN d.database_id = 2 THEN NULL ELSE b.last_full END AS last_full_backup,\n    CASE WHEN d.database_id = 2 OR d.recovery_model_desc = N'SIMPLE' THEN NULL\n         ELSE b.last_log END  AS last_log_backup,\n    c.last_good_checkdb,\n    CASE\n        WHEN d.database_id = 2 THEN NULL\n        WHEN c.last_good_checkdb IS NULL THEN -1\n        ELSE DATEDIFF(day, c.last_good_checkdb, GETDATE())\n    END                       AS checkdb_age_days,\n    d.log_reuse_wait_desc     AS log_reuse_wait,\n    v.vlf_count,\n    d.compatibility_level     AS compat_level,\n    SUSER_SNAME(d.owner_sid)   AS [owner],\n    CASE WHEN fl.flags = N'' THEN N'OK' ELSE STUFF(fl.flags, 1, 2, N'') END AS flags\nFROM sys.databases AS d\nLEFT JOIN files AS f ON f.database_id = d.database_id\nLEFT JOIN backups AS b ON b.database_name = d.name\nCROSS APPLY (\n    SELECT TRY_CONVERT(datetime2(0),\n               CASE WHEN d.database_id <> 2 AND d.state = 0\n                    THEN DATABASEPROPERTYEX(d.name, 'LastGoodCheckDbTime') END) AS raw_checkdb\n) AS rawc\nCROSS APPLY (\n    SELECT CASE WHEN rawc.raw_checkdb > CONVERT(datetime2(0), '19000102', 112)\n                THEN rawc.raw_checkdb END AS last_good_checkdb\n) AS c\nOUTER APPLY (\n    SELECT l.vlf_count\n    FROM (\n        SELECT COUNT(*) AS vlf_count\n        FROM sys.dm_db_log_info(CASE WHEN d.state = 0 THEN d.database_id END)\n    ) AS l\n    WHERE d.state = 0\n) AS v\nCROSS APPLY (\n    SELECT CASE WHEN d.is_auto_close_on = 1 THEN N', AUTO_CLOSE' ELSE N'' END\n         + CASE WHEN d.is_auto_shrink_on = 1 THEN N', AUTO_SHRINK' ELSE N'' END\n         + CASE WHEN d.page_verify_option_desc <> N'CHECKSUM'\n                THEN N', PAGE_VERIFY:' + d.page_verify_option_desc ELSE N'' END\n         + CASE WHEN d.is_trustworthy_on = 1 AND d.name <> N'msdb'\n                THEN N', TRUSTWORTHY' ELSE N'' END AS flags\n) AS fl\nORDER BY CASE WHEN d.database_id > 4 THEN 0 ELSE 1 END, d.name;\n",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true,
+            "inspect": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "database_name"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 170
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "state"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 90
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "ONLINE": {
+                        "color": "green",
+                        "index": 0
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "recovery_model"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 110
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "data_mb"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 90
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              },
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "log_mb"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 85
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              },
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "last_full_backup"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 145
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              },
+              {
+                "id": "unit",
+                "value": "time:YYYY-MM-DD HH:mm"
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "special",
+                    "options": {
+                      "match": "null+nan",
+                      "result": {
+                        "text": "—",
+                        "color": "text",
+                        "index": 9
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "description",
+                "value": "Latest full backup recorded in this instance's msdb, including copy-only backups. Local server time."
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "last_log_backup"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 140
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              },
+              {
+                "id": "unit",
+                "value": "time:YYYY-MM-DD HH:mm"
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "special",
+                    "options": {
+                      "match": "null+nan",
+                      "result": {
+                        "text": "—",
+                        "color": "text",
+                        "index": 9
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "description",
+                "value": "Latest transaction log backup recorded in this instance's msdb. Local server time. Blank for SIMPLE recovery and tempdb."
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "last_good_checkdb"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 150
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              },
+              {
+                "id": "unit",
+                "value": "time:YYYY-MM-DD HH:mm"
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "special",
+                    "options": {
+                      "match": "null+nan",
+                      "result": {
+                        "text": "—",
+                        "color": "text",
+                        "index": 9
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "description",
+                "value": "DATABASEPROPERTYEX LastGoodCheckDbTime. Local server time. CHECKDB run on an AG secondary is recorded in that secondary's error log instead."
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "checkdb_age_days"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 135
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              },
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 8
+                    },
+                    {
+                      "color": "red",
+                      "value": 15
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "-1": {
+                        "color": "red",
+                        "index": 0,
+                        "text": "Never"
+                      }
+                    }
+                  },
+                  {
+                    "type": "special",
+                    "options": {
+                      "match": "null+nan",
+                      "result": {
+                        "text": "N/A",
+                        "color": "text",
+                        "index": 9
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "description",
+                "value": "Days since the last good DBCC CHECKDB: green up to 7, orange 8–14, red over 14 or never run. N/A for tempdb."
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "log_reuse_wait"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 130
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "NOTHING": {
+                        "color": "green",
+                        "index": 0
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "vlf_count"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 85
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              },
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 101
+                    },
+                    {
+                      "color": "red",
+                      "value": 1001
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "special",
+                    "options": {
+                      "match": "null+nan",
+                      "result": {
+                        "text": "—",
+                        "color": "text",
+                        "index": 9
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "description",
+                "value": "Virtual log file count. Blank when the database is not online."
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "compat_level"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 105
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              },
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "owner"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 145
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "special",
+                    "options": {
+                      "match": "null+nan",
+                      "result": {
+                        "text": "—",
+                        "color": "text",
+                        "index": 9
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "flags"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 130
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "OK": {
+                        "color": "green",
+                        "index": 0
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "description",
+                "value": "AUTO_CLOSE, AUTO_SHRINK, page verification other than CHECKSUM, and TRUSTWORTHY (ignored for msdb). OK means none were found."
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false,
+          "reducer": [
+            "sum"
+          ],
+          "fields": ""
+        }
+      }
+    },
     {
       "id": 1,
       "type": "gauge",
@@ -213,7 +839,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 0
+        "y": 10
       },
       "targets": [
         {
@@ -283,7 +909,7 @@
         "h": 8,
         "w": 16,
         "x": 8,
-        "y": 0
+        "y": 10
       },
       "targets": [
         {
@@ -427,7 +1053,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 8
+        "y": 18
       },
       "targets": [
         {
@@ -480,7 +1106,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 8
+        "y": 18
       },
       "targets": [
         {
@@ -533,7 +1159,7 @@
         "h": 9,
         "w": 12,
         "x": 0,
-        "y": 16
+        "y": 26
       },
       "targets": [
         {
@@ -604,7 +1230,7 @@
         "h": 9,
         "w": 12,
         "x": 12,
-        "y": 16
+        "y": 26
       },
       "targets": [
         {
@@ -661,7 +1287,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 25
+        "y": 35
       },
       "targets": [
         {
