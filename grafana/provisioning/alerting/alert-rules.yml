@@ -544,6 +544,58 @@ groups:
           summary: "{{ .Labels.target }}: sysadmin or securityadmin membership changed in the last hour"
           description: "The number of sysadmin or securityadmin members changed. Confirm the change was approved; the Security tab lists current members and the trend."
   - orgId: 1
+    name: sql-server-daily-checks-integrity
+    folder: SQL Server Alerts
+    interval: 1m
+    rules:
+      - uid: sqlobs-checkdb-overdue
+        title: "DBCC CHECKDB overdue (> 7 days)"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource:
+                type: prometheus
+                uid: prometheus
+              editorMode: code
+              expr: "max by (target, db) (mssql_checkdb_age_days)"
+              instant: true
+              range: false
+              intervalMs: 15000
+              maxDataPoints: 43200
+              legendFormat: ""
+          - refId: C
+            relativeTimeRange:
+              from: 0
+              to: 0
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              datasource:
+                type: __expr__
+                uid: __expr__
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [7]
+        noDataState: OK
+        execErrState: Error
+        for: 1h
+        isPaused: false
+        labels:
+          severity: warning
+          stack: sql-observability
+        annotations:
+          summary: "{{ .Labels.target }}/{{ .Labels.db }}: last good DBCC CHECKDB {{ printf \"%.0f\" .Values.A.Value }} days ago"
+          description: "Daily Check: the last known good DBCC CHECKDB (DATABASEPROPERTYEX LastGoodCheckDbTime, readable by sql_exporter_mon) is older than the configured threshold (7 days by default). 9999 = never checked. On an AG secondary this reflects checks recorded on the primary; use the secondary CHECKDB rule for checks run on the secondary itself."
+  - orgId: 1
     name: sql-server-daily-checks-database-health
     folder: SQL Server Alerts
     interval: 1m
@@ -655,8 +707,6 @@ deleteRules:
     uid: sqlobs-log-backup-overdue
   - orgId: 1
     uid: sqlobs-vm-snapshot-backup
-  - orgId: 1
-    uid: sqlobs-checkdb-overdue
   - orgId: 1
     uid: sqlobs-checkdb-secondary-overdue
   - orgId: 1

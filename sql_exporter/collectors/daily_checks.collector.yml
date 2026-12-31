@@ -128,27 +128,13 @@ metrics:
     values: [age_days]
     query: |
       IF OBJECT_ID(N'master.dbo.usp_observability_elevated_checks', N'P') IS NOT NULL
+         AND HAS_PERMS_BY_NAME(N'master.dbo.usp_observability_elevated_checks', N'OBJECT', N'EXECUTE') = 1
          AND EXISTS (SELECT 1
                      FROM sys.dm_hadr_database_replica_states AS drs
                      WHERE drs.is_local = 1 AND drs.is_primary_replica = 0)
       BEGIN
-          DECLARE @found TABLE (db sysname NOT NULL, last_checkdb datetime NULL);
-          INSERT INTO @found (db, last_checkdb)
-          EXEC master.dbo.usp_observability_elevated_checks @CheckName = N'checkdb_errorlog';
-
-          SELECT
-              d.name AS db,
-              CASE
-                WHEN f.last_checkdb IS NULL THEN 9999
-                ELSE DATEDIFF(day, f.last_checkdb, GETDATE())
-              END AS age_days
-          FROM sys.databases AS d
-          INNER JOIN sys.dm_hadr_database_replica_states AS drs
-                  ON drs.database_id = d.database_id
-                 AND drs.is_local = 1
-                 AND drs.is_primary_replica = 0
-          LEFT JOIN @found AS f ON f.db = d.name
-          WHERE d.name NOT LIKE N'### TEST RESTORE ###%';
+          -- Return the final metric directly to avoid nested INSERT ... EXEC.
+          EXEC master.dbo.usp_observability_elevated_checks @CheckName = N'checkdb_secondary_metric';
       END
       ELSE
       BEGIN

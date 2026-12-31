@@ -157,7 +157,7 @@ ALERT_CATALOG: list[dict] = [
           "max by (target, db) (mssql_checkdb_age_days)", "gt", 7, "days", "1h", "warning",
           '{{ .Labels.target }}/{{ .Labels.db }}: last good DBCC CHECKDB {{ printf "%.0f" .Values.A.Value }} days ago',
           "Daily Check: the last known good DBCC CHECKDB (DATABASEPROPERTYEX LastGoodCheckDbTime, readable by sql_exporter_mon) is older than the configured threshold (7 days by default). 9999 = never checked. On an AG secondary this reflects checks recorded on the primary; use the secondary CHECKDB rule for checks run on the secondary itself.",
-          enabled=False),
+          enabled=True),
     _rule("sqlobs-checkdb-secondary-overdue", "DBCC CHECKDB overdue on AG secondary (> 7 days)", "Daily Checks: Integrity",
           "max by (target, db) (mssql_checkdb_secondary_age_days)", "gt", 7, "days", "1h", "warning",
           '{{ .Labels.target }}/{{ .Labels.db }} (secondary): last DBCC CHECKDB in the error log {{ printf "%.0f" .Values.A.Value }} days ago',

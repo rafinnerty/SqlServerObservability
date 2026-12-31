@@ -19,6 +19,8 @@
 --   'checkdb_errorlog'  last "DBCC CHECKDB (...) ... found 0 errors" completion per database
 --                       from this instance's error log (xp_readerrorlog). Use it for AG
 --                       secondary replicas, where CHECKDB does not update LastGoodCheckDbTime.
+--   'checkdb_secondary_metric' returns the final db and age_days metric for local
+--                              AG secondary databases directly to the collector.
 --   'checkdb_dbinfo'    dbi_dbccLastKnownGood from DBCC DBINFO WITH TABLERESULTS, for builds
 --                       older than SQL Server 2016 SP2 / 2017 CU9 that lack
 --                       DATABASEPROPERTYEX(name, 'LastGoodCheckDbTime').
@@ -27,12 +29,47 @@
 -- "Elevated checks installed" on http://localhost:8080/alerts/config) and enable the
 -- rules that need it.
 --
--- Idempotent: safe to run again. A teardown block is at the bottom (commented out).
+-- Idempotent: safe to run again. Each run drops and recreates the procedure,
+-- certificate-mapped login and certificate, then signs the procedure again.
+-- If you installed an earlier version, run this script again before using the
+-- updated collector. A teardown block is at the bottom (commented out).
 
 USE [master];
 GO
 
 SET NOCOUNT ON;
+GO
+
+-- 0. Remove any previous installation.
+-- The private key is removed after signing, so an existing certificate cannot
+-- sign the updated procedure. Recreate the procedure, login and certificate.
+-- Refuse to remove a login with the same name that belongs to something else.
+IF EXISTS (
+    SELECT 1
+    FROM sys.server_principals AS sp
+    WHERE sp.name = N'sqlobs_elevated_cert_login'
+      AND (sp.type <> 'C'
+           OR NOT EXISTS (
+               SELECT 1 FROM sys.certificates AS c
+               WHERE c.name = N'cert_sqlobs_elevated_checks'
+                 AND c.sid = sp.sid))
+)
+    THROW 50000, N'Login sqlobs_elevated_cert_login exists but is not mapped to cert_sqlobs_elevated_checks. Review it before reinstalling.', 1;
+
+IF EXISTS (
+    SELECT 1
+    FROM sys.crypt_properties AS cp
+    JOIN sys.certificates AS c ON c.thumbprint = cp.thumbprint
+    WHERE c.name = N'cert_sqlobs_elevated_checks'
+      AND cp.major_id <> ISNULL(OBJECT_ID(N'dbo.usp_observability_elevated_checks', N'P'), -1)
+)
+    THROW 50001, N'cert_sqlobs_elevated_checks signs other objects. Review them before reinstalling.', 1;
+
+DROP PROCEDURE IF EXISTS dbo.usp_observability_elevated_checks;
+IF EXISTS (SELECT 1 FROM sys.server_principals WHERE name = N'sqlobs_elevated_cert_login')
+    DROP LOGIN [sqlobs_elevated_cert_login];
+IF EXISTS (SELECT 1 FROM sys.certificates WHERE name = N'cert_sqlobs_elevated_checks')
+    DROP CERTIFICATE [cert_sqlobs_elevated_checks];
 GO
 
 -- 1. Certificate
@@ -88,7 +125,7 @@ AS
 BEGIN
     SET NOCOUNT ON;
 
-    IF @CheckName = N'checkdb_errorlog'
+    IF @CheckName IN (N'checkdb_errorlog', N'checkdb_secondary_metric')
     BEGIN
         DECLARE @log TABLE (
             LogDate datetime NULL,
@@ -98,6 +135,31 @@ BEGIN
         -- Archive 0 = current error log. Parameter 3 filters the text.
         INSERT INTO @log (LogDate, ProcessInfo, Text)
         EXEC sys.xp_readerrorlog 0, 1, N'DBCC CHECKDB', N'found 0 errors';
+
+        IF @CheckName = N'checkdb_secondary_metric'
+        BEGIN
+            ;WITH found AS (
+                SELECT d.name AS db, MAX(l.LogDate) AS last_checkdb
+                FROM sys.databases AS d
+                LEFT JOIN @log AS l
+                       ON l.Text LIKE N'DBCC CHECKDB (' + REPLACE(REPLACE(REPLACE(d.name, N'[', N'[[]'), N'%', N'[%]'), N'_', N'[_]') + N') %'
+                GROUP BY d.name
+            )
+            SELECT
+                CAST(d.name AS sysname) AS db,
+                CAST(CASE
+                  WHEN f.last_checkdb IS NULL THEN 9999
+                  ELSE DATEDIFF(day, f.last_checkdb, GETDATE())
+                END AS int) AS age_days
+            FROM sys.databases AS d
+            INNER JOIN sys.dm_hadr_database_replica_states AS drs
+                    ON drs.database_id = d.database_id
+                   AND drs.is_local = 1
+                   AND drs.is_primary_replica = 0
+            LEFT JOIN found AS f ON f.db = d.name
+            WHERE d.name NOT LIKE N'### TEST RESTORE ###%';
+            RETURN 0;
+        END
 
         SELECT
             d.name AS db,
@@ -149,7 +211,7 @@ BEGIN
         RETURN 0;
     END
 
-    RAISERROR(N'usp_observability_elevated_checks: unknown @CheckName ''%s''. Use checkdb_errorlog or checkdb_dbinfo.', 16, 1, @CheckName);
+    RAISERROR(N'usp_observability_elevated_checks: unknown @CheckName ''%s''. Use checkdb_secondary_metric, checkdb_errorlog or checkdb_dbinfo.', 16, 1, @CheckName);
     RETURN 1;
 END
 GO

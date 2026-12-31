@@ -846,8 +846,9 @@ class AlertsConfigTests(unittest.TestCase):
                     "sqlobs-checkdb-overdue", "sqlobs-checkdb-secondary-overdue", "sqlobs-db-not-online"):
             self.assertIn(uid, uids)
         enabled = {r["uid"] for r in alerts_config.ALERT_CATALOG if r["enabled"]}
-        self.assertEqual(len(enabled), 12)
+        self.assertEqual(len(enabled), 13)
         self.assertIn("sqlobs-db-not-online", enabled)
+        self.assertIn("sqlobs-checkdb-overdue", enabled)
         sec = alerts_config.CATALOG_BY_UID["sqlobs-checkdb-secondary-overdue"]
         self.assertTrue(sec["requires_elevated"])
 
@@ -864,9 +865,10 @@ class AlertsConfigTests(unittest.TestCase):
         text = alerts_config.render_alert_rules_yml(alerts_config.default_config())
         with open(os.path.join(REPO_ROOT, "grafana", "provisioning", "alerting", "alert-rules.yml"), encoding="utf-8") as fh:
             self.assertEqual(fh.read().replace("\r\n", "\n"), alerts_config.render_alert_rules_yml(alerts_config.load_alerts_config(os.path.join(REPO_ROOT, "alerts.yml"))))
-        self.assertEqual(text.count("      - uid: "), 12)
-        self.assertNotIn("      - uid: sqlobs-checkdb-overdue\n", text)
-        self.assertIn("    uid: sqlobs-checkdb-overdue\n", text)
+        self.assertEqual(text.count("      - uid: "), 13)
+        self.assertIn("      - uid: sqlobs-checkdb-overdue\n", text)
+        active_rules, deleted_rules = text.split("deleteRules:", 1)
+        self.assertNotIn("    uid: sqlobs-checkdb-overdue\n", deleted_rules)
         self.assertIn('runbook_url: "http://localhost:8080/ag-failovers"', text)
 
     def test_threshold_for_severity_are_injected(self):
@@ -946,17 +948,17 @@ class AlertConfigRouteTests(unittest.TestCase):
         self.assertEqual(len(data["rules"]), 31)
 
     def test_save_and_restore_round_trip(self):
-        status, body = self.post({"alerts": {"sqlobs-checkdb-overdue": {"enabled": True, "threshold": 5}}})
+        status, body = self.post({"alerts": {"sqlobs-sa-login-enabled": {"enabled": True, "threshold": 5}}})
         self.assertEqual(status, 200, body)
         res = json.loads(body)
         self.assertEqual(res["grafana_reload"]["status"], 200)
         self.assertEqual(res["enabled_rules"], self.enabled_before + 1)
         with open(self.rules, encoding="utf-8") as fh:
             rules = fh.read()
-        self.assertIn("uid: sqlobs-checkdb-overdue", rules)
+        self.assertIn("uid: sqlobs-sa-login-enabled", rules)
         self.assertIn("params: [5]", rules)
-        self.assertEqual(alerts_config.load_alerts_config(self.alerts)["alerts"]["sqlobs-checkdb-overdue"]["threshold"], 5)
-        status, body = self.post({"alerts": {"sqlobs-checkdb-overdue": {"enabled": False, "threshold": 7}}})
+        self.assertEqual(alerts_config.load_alerts_config(self.alerts)["alerts"]["sqlobs-sa-login-enabled"]["threshold"], 5)
+        status, body = self.post({"alerts": {"sqlobs-sa-login-enabled": {"enabled": False, "threshold": 0}}})
         self.assertEqual(status, 200, body)
         with open(self.rules, encoding="utf-8") as fh:
             self.assertEqual(fh.read(), alerts_config.render_alert_rules_yml(self.original_config))

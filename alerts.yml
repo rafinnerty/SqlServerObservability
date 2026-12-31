@@ -110,7 +110,7 @@ alerts:
   # ---- Daily Checks: Integrity -----------------------------------------------
   # DBCC CHECKDB overdue (> 7 days): alerts when value > threshold (days)
   sqlobs-checkdb-overdue:
-    enabled: false
+    enabled: true
     severity: warning
     for: 1h
     threshold: 7
