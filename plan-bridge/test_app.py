@@ -1397,3 +1397,73 @@ class NavigationTests(FailoverTestBase):
             with self.subTest(source=os.path.relpath(path, REPO_ROOT)):
                 self.assertIsNone(re.search(r"""target\s*=\s*\\?["']?_(?:blank|new)""", source, re.I))
                 self.assertIsNone(re.search(r"window\s*\.\s*open\s*\(", source))
+
+
+class LongRunningThresholdTests(unittest.TestCase):
+    """The Alert Config threshold (minutes) of sqlobs-agent-job-long-running is the single
+    long-running yardstick: plan-bridge publishes it on /metrics."""
+
+    def metric_lines(self):
+        return app.render_metrics({"events": []}, app.datetime.now(app.timezone.utc)).splitlines()
+
+    def test_catalog_uses_minutes_threshold(self):
+        rule = alerts_config.CATALOG_BY_UID["sqlobs-agent-job-long-running"]
+        self.assertEqual(rule["expr"], "max by (target) (mssql_agent_running_job_minutes)")
+        self.assertEqual(rule["operator"], "gt")
+        self.assertEqual(rule["threshold"], 60)
+        self.assertEqual(rule["threshold_unit"], "minutes")
+        self.assertEqual(rule["for"], "1m")
+        self.assertIn("default 60 minutes", rule["description"])
+        with open(os.path.join(REPO_ROOT, "tools", "alerts_config.py"), encoding="utf-8") as fh:
+            tools_copy = fh.read()
+        with open(os.path.join(REPO_ROOT, "plan-bridge", "alerts_config.py"), encoding="utf-8") as fh:
+            self.assertEqual(fh.read(), tools_copy)
+
+    def test_threshold_metric_follows_alerts_yml(self):
+        self.assertIn("mssql_agent_long_running_threshold_minutes", app.AG_METRICS)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "alerts.yml")
+            old = os.environ.get("ALERTS_CONFIG_FILE")
+            os.environ["ALERTS_CONFIG_FILE"] = path
+            try:
+                cfg = alerts_config.default_config()
+                cfg["alerts"]["sqlobs-agent-job-long-running"]["threshold"] = 45
+                with open(path, "w", encoding="utf-8", newline="\n") as fh:
+                    fh.write(alerts_config.dump_alerts_yaml(cfg))
+                self.assertIn("mssql_agent_long_running_threshold_minutes 45", self.metric_lines())
+                os.remove(path)
+                self.assertIn("mssql_agent_long_running_threshold_minutes 60", self.metric_lines())
+                with open(path, "w", encoding="utf-8") as fh:
+                    fh.write("alerts: [not valid\n")
+                self.assertIn("mssql_agent_long_running_threshold_minutes 60", self.metric_lines())
+            finally:
+                if old is None:
+                    os.environ.pop("ALERTS_CONFIG_FILE", None)
+                else:
+                    os.environ["ALERTS_CONFIG_FILE"] = old
+
+    def test_dashboards_use_configured_threshold(self):
+        kpi = ("count by (target) (mssql_agent_running_job_minutes{target=~\"$target\"} > on() group_left() "
+               "(max(mssql_agent_long_running_threshold_minutes) or vector(60))) or "
+               "(0 * max by (target) (mssql_instance_up{target=~\"$target\"}))")
+        for name, title in (("sql-server-overview.json", "Long-Running Jobs"),
+                            ("ops-security-deadlocks.json", "Long-Running Agent Jobs")):
+            with open(os.path.join(REPO_ROOT, "grafana", "dashboards", name), encoding="utf-8") as fh:
+                dash = json.load(fh)
+            panel = [p for p in dash["panels"] if p.get("title") == title][0]
+            with self.subTest(dashboard=name):
+                self.assertEqual(panel["targets"][0]["expr"], kpi)
+                steps = panel["fieldConfig"]["defaults"]["thresholds"]["steps"]
+                self.assertEqual([(s["color"], s["value"]) for s in steps], [("green", None), ("red", 1)])
+        with open(os.path.join(REPO_ROOT, "grafana", "dashboards", "ops-security-deadlocks.json"), encoding="utf-8") as fh:
+            ops = json.load(fh)
+        var = [v for v in ops["templating"]["list"] if v["name"] == "long_running_min"][0]
+        self.assertEqual(var["hide"], 2)
+        self.assertIn("mssql_agent_long_running_threshold_minutes", var["definition"])
+        table = [p for p in ops["panels"] if p.get("title") == "Recent Failed & Running SQL Agent Jobs"][0]
+        sql = table["targets"][0]["rawSql"]
+        self.assertIn("long_running_min", sql)
+        self.assertIn("DECLARE @long_running_min float", sql)
+        self.assertIn("r.running_minutes > @long_running_min", sql)
+        mapping = table["fieldConfig"]["overrides"][0]["properties"][0]["value"][0]["options"]
+        self.assertEqual(mapping["Long-running"]["color"], "red")

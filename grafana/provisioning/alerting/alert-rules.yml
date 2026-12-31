@@ -601,7 +601,7 @@ groups:
     interval: 1m
     rules:
       - uid: sqlobs-agent-job-long-running
-        title: "SQL Agent job running longer than usual"
+        title: "SQL Agent job running longer than threshold"
         condition: C
         data:
           - refId: A
@@ -615,7 +615,7 @@ groups:
                 type: prometheus
                 uid: prometheus
               editorMode: code
-              expr: "max by (target) (mssql_agent_long_running_jobs_count)"
+              expr: "max by (target) (mssql_agent_running_job_minutes)"
               instant: true
               range: false
               intervalMs: 15000
@@ -636,17 +636,17 @@ groups:
               conditions:
                 - evaluator:
                     type: gt
-                    params: [0]
+                    params: [60]
         noDataState: OK
         execErrState: Error
-        for: 5m
+        for: 1m
         isPaused: false
         labels:
           severity: warning
           stack: sql-observability
         annotations:
-          summary: "{{ .Labels.target }}: {{ printf \"%.0f\" .Values.A.Value }} SQL Agent job(s) running longer than usual"
-          description: "Daily Check: a running job has exceeded its allowed duration compared with its average successful run: more than 5 minutes when the average is 30 seconds or less, more than 15 minutes when the average is 5 minutes or less, otherwise more than 1.5 times the average."
+          summary: "{{ .Labels.target }}: a SQL Agent job has been running for {{ printf \"%.0f\" .Values.A.Value }} minutes"
+          description: "Running SQL Agent job has exceeded the configured duration threshold (default 60 minutes). The same threshold drives the Long-Running Jobs cards and the Long-running status in Recent Failed & Running SQL Agent Jobs: plan-bridge publishes it as mssql_agent_long_running_threshold_minutes."
 
 deleteRules:
   - orgId: 1

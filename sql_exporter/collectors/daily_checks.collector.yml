@@ -337,3 +337,23 @@ metrics:
          OR (d.avg_minutes > 0.5 AND d.avg_minutes <= 5 AND r.running_minutes > 15)
          OR (d.avg_minutes > 5 AND r.running_minutes > d.avg_minutes * 1.5)
          OR (d.avg_minutes IS NULL AND r.running_minutes > 60)
+
+  # How long each currently running SQL Agent job (current Agent session) has
+  # been running, in minutes. One series per running job; no rows when idle.
+  # The long-running yardstick is the threshold (minutes) of the
+  # sqlobs-agent-job-long-running rule in alerts.yml, published by plan-bridge as
+  # mssql_agent_long_running_threshold_minutes.
+  - metric_name: mssql_agent_running_job_minutes
+    type: gauge
+    help: 'Minutes each currently running SQL Agent job has been running (current Agent session).'
+    key_labels:
+      - job_name
+    values: [running_minutes]
+    query: |
+      SELECT j.name AS job_name,
+             CAST(DATEDIFF(second, a.start_execution_date, GETDATE()) / 60.0 AS float) AS running_minutes
+      FROM msdb.dbo.sysjobactivity AS a
+      INNER JOIN msdb.dbo.sysjobs AS j ON j.job_id = a.job_id
+      WHERE a.session_id = (SELECT MAX(s.session_id) FROM msdb.dbo.syssessions AS s)
+        AND a.start_execution_date IS NOT NULL
+        AND a.stop_execution_date IS NULL

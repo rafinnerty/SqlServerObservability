@@ -241,11 +241,12 @@ ALERT_CATALOG: list[dict] = [
           '{{ .Labels.target }}: {{ printf "%.0f" .Values.A.Value }} SQL Agent job(s) are not owned by sa',
           "Daily Check: jobs owned by another login fail if that login is dropped, disabled or loses permissions.",
           enabled=False, threshold_help=_COUNT0),
-    _rule("sqlobs-agent-job-long-running", "SQL Agent job running longer than usual", "Daily Checks: SQL Agent",
-          "max by (target) (mssql_agent_long_running_jobs_count)", "gt", 0, "jobs", "5m", "warning",
-          '{{ .Labels.target }}: {{ printf "%.0f" .Values.A.Value }} SQL Agent job(s) running longer than usual',
-          "Daily Check: a running job has exceeded its allowed duration compared with its average successful run: more than 5 minutes when the average is 30 seconds or less, more than 15 minutes when the average is 5 minutes or less, otherwise more than 1.5 times the average.",
-          enabled=False, threshold_help=_COUNT0),
+    _rule("sqlobs-agent-job-long-running", "SQL Agent job running longer than threshold", "Daily Checks: SQL Agent",
+          "max by (target) (mssql_agent_running_job_minutes)", "gt", 60, "minutes", "1m", "warning",
+          '{{ .Labels.target }}: a SQL Agent job has been running for {{ printf "%.0f" .Values.A.Value }} minutes',
+          "Running SQL Agent job has exceeded the configured duration threshold (default 60 minutes). The same threshold drives the Long-Running Jobs cards and the Long-running status in Recent Failed & Running SQL Agent Jobs: plan-bridge publishes it as mssql_agent_long_running_threshold_minutes.",
+          enabled=False,
+          threshold_help="A running SQL Agent job longer than this many minutes is long-running (alert, KPI cards and Agent Jobs table)."),
 ]
 
 CATALOG_BY_UID = {r["uid"]: r for r in ALERT_CATALOG}

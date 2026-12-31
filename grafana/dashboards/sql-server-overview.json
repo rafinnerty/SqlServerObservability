@@ -875,7 +875,7 @@
       "id": 16,
       "type": "stat",
       "title": "Long-Running Jobs",
-      "description": "mssql_agent_long_running_jobs_count: currently running SQL Agent jobs that have exceeded their allowed duration compared with their average successful run. Average <= 0.5 min: over 5 min; average 0.5-5 min: over 15 min; average > 5 min: over 1.5x the average. Requires at least one previous successful run. See Recent Failed & Running SQL Agent Jobs for details. Click to open Ops & Deadlocks for this server.",
+      "description": "Currently running SQL Agent jobs that have been running longer than the long-running threshold (minutes) set for SQL Agent job running longer than threshold in Alert Config (default 60 minutes). 0 shows OK; 1 or more is red. avg_duration in Recent Failed & Running SQL Agent Jobs is shown for context. Click to open Ops & Deadlocks for this server.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -893,7 +893,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "mssql_agent_long_running_jobs_count{target=~\"$target\"}",
+          "expr": "count by (target) (mssql_agent_running_job_minutes{target=~\"$target\"} > on() group_left() (max(mssql_agent_long_running_threshold_minutes) or vector(60))) or (0 * max by (target) (mssql_instance_up{target=~\"$target\"}))",
           "legendFormat": "{{target}}",
           "instant": true,
           "range": false,
@@ -911,12 +911,8 @@
                 "value": null
               },
               {
-                "color": "orange",
-                "value": 1
-              },
-              {
                 "color": "red",
-                "value": 3
+                "value": 1
               }
             ]
           },

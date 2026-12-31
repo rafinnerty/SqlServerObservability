@@ -212,9 +212,9 @@ alerts:
     severity: warning
     for: 15m
     threshold: 0
-  # SQL Agent job running longer than usual: alerts when value > threshold (jobs)
+  # SQL Agent job running longer than threshold: alerts when value > threshold (minutes)
   sqlobs-agent-job-long-running:
     enabled: true
     severity: warning
-    for: 5m
-    threshold: 0
+    for: 1m
+    threshold: 60

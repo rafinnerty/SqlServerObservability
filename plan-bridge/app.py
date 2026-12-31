@@ -1486,6 +1486,8 @@ AG_METRICS = {
         "gauge", "Grafana alert instances whose latest webhook notification is firing, from plan-bridge's saved alert history."),
     "mssql_alert_rules_enabled": (
         "gauge", "Number of Grafana alert rules enabled in alerts.yml."),
+    "mssql_agent_long_running_threshold_minutes": (
+        "gauge", "Long-running SQL Agent job threshold in minutes: the threshold of sqlobs-agent-job-long-running in alerts.yml."),
 }
 
 # Map values of the hadr replica state, used only when an event has no <text>.
@@ -1979,6 +1981,23 @@ def enabled_alert_rules_count() -> int:
     return n
 
 
+LONG_RUNNING_RULE_UID = "sqlobs-agent-job-long-running"
+LONG_RUNNING_DEFAULT_MINUTES = 60
+
+
+def long_running_threshold_minutes() -> float:
+    """Threshold (minutes) of sqlobs-agent-job-long-running in alerts.yml, read on every
+    scrape so a Save on the Alert Config page is picked up within one scrape."""
+    try:
+        cfg = alerts_config.load_alerts_config(alerts_config_path())
+        value = float(cfg["alerts"][LONG_RUNNING_RULE_UID]["threshold"])
+        if value != value or value < 0:
+            return LONG_RUNNING_DEFAULT_MINUTES
+        return value
+    except Exception:
+        return LONG_RUNNING_DEFAULT_MINUTES
+
+
 def _prom_label(value: str) -> str:
     return str(value).replace("\\", "\\\\").replace("\n", "\\n").replace('"', '\\"')
 
@@ -2005,6 +2024,7 @@ def render_metrics(state: dict, now: datetime, targets: dict | None = None, prim
                                                      + ("1" if info.get("ok") else "0"))
     samples["mssql_active_alerts"] = [" " + str(len(active_alert_instances()))]
     samples["mssql_alert_rules_enabled"] = [" " + str(enabled_alert_rules_count())]
+    samples["mssql_agent_long_running_threshold_minutes"] = [" " + _prom_num(long_running_threshold_minutes())]
     for name, (kind, help_text) in AG_METRICS.items():
         lines.append(f"# HELP {name} {help_text}")
         lines.append(f"# TYPE {name} {kind}")
