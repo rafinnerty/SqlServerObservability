@@ -68,7 +68,7 @@
       "tags": []
     },
     {
-      "title": "Databases & Storage",
+      "title": "DBs & Storage",
       "type": "link",
       "url": "/d/storage-capacity-trending",
       "icon": "dashboard",
@@ -237,7 +237,7 @@
         "x": 0,
         "y": 1,
         "w": 24,
-        "h": 9
+        "h": 11
       },
       "targets": [
         {
@@ -269,11 +269,15 @@
             "properties": [
               {
                 "id": "custom.width",
-                "value": 170
+                "value": 180
               },
               {
                 "id": "custom.filterable",
                 "value": true
+              },
+              {
+                "id": "displayName",
+                "value": "DB"
               }
             ]
           },
@@ -285,7 +289,7 @@
             "properties": [
               {
                 "id": "custom.width",
-                "value": 90
+                "value": 85
               },
               {
                 "id": "custom.filterable",
@@ -317,6 +321,10 @@
                     }
                   }
                 ]
+              },
+              {
+                "id": "displayName",
+                "value": "State"
               }
             ]
           },
@@ -328,11 +336,15 @@
             "properties": [
               {
                 "id": "custom.width",
-                "value": 110
+                "value": 95
               },
               {
                 "id": "custom.filterable",
                 "value": true
+              },
+              {
+                "id": "displayName",
+                "value": "Recovery"
               }
             ]
           },
@@ -340,6 +352,34 @@
             "matcher": {
               "id": "byName",
               "options": "data_mb"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 95
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              },
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "displayName",
+                "value": "Data MB"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "log_mb"
             },
             "properties": [
               {
@@ -357,30 +397,10 @@
               {
                 "id": "decimals",
                 "value": 1
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "log_mb"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 85
               },
               {
-                "id": "custom.filterable",
-                "value": true
-              },
-              {
-                "id": "unit",
-                "value": "none"
-              },
-              {
-                "id": "decimals",
-                "value": 1
+                "id": "displayName",
+                "value": "Log MB"
               }
             ]
           },
@@ -421,6 +441,10 @@
               {
                 "id": "description",
                 "value": "Latest full backup recorded in this instance's msdb, including copy-only backups. Local server time."
+              },
+              {
+                "id": "displayName",
+                "value": "Last Full"
               }
             ]
           },
@@ -432,7 +456,7 @@
             "properties": [
               {
                 "id": "custom.width",
-                "value": 140
+                "value": 145
               },
               {
                 "id": "custom.filterable",
@@ -461,6 +485,10 @@
               {
                 "id": "description",
                 "value": "Latest transaction log backup recorded in this instance's msdb. Local server time. Blank for SIMPLE recovery and tempdb."
+              },
+              {
+                "id": "displayName",
+                "value": "Last Log"
               }
             ]
           },
@@ -472,7 +500,7 @@
             "properties": [
               {
                 "id": "custom.width",
-                "value": 150
+                "value": 145
               },
               {
                 "id": "custom.filterable",
@@ -501,6 +529,10 @@
               {
                 "id": "description",
                 "value": "DATABASEPROPERTYEX LastGoodCheckDbTime. Local server time. CHECKDB run on an AG secondary is recorded in that secondary's error log instead."
+              },
+              {
+                "id": "displayName",
+                "value": "Last CHECKDB"
               }
             ]
           },
@@ -512,7 +544,7 @@
             "properties": [
               {
                 "id": "custom.width",
-                "value": 135
+                "value": 90
               },
               {
                 "id": "custom.filterable",
@@ -587,6 +619,10 @@
               {
                 "id": "description",
                 "value": "Days since the last good DBCC CHECKDB: green up to 7, orange 8–14, red over 14 or never run. N/A for tempdb."
+              },
+              {
+                "id": "displayName",
+                "value": "Age (d)"
               }
             ]
           },
@@ -598,7 +634,7 @@
             "properties": [
               {
                 "id": "custom.width",
-                "value": 130
+                "value": 115
               },
               {
                 "id": "custom.filterable",
@@ -630,6 +666,10 @@
                     }
                   }
                 ]
+              },
+              {
+                "id": "displayName",
+                "value": "Log Wait"
               }
             ]
           },
@@ -641,7 +681,7 @@
             "properties": [
               {
                 "id": "custom.width",
-                "value": 85
+                "value": 75
               },
               {
                 "id": "custom.filterable",
@@ -706,6 +746,10 @@
               {
                 "id": "description",
                 "value": "Virtual log file count. Blank when the database is not online."
+              },
+              {
+                "id": "displayName",
+                "value": "VLFs"
               }
             ]
           },
@@ -717,7 +761,7 @@
             "properties": [
               {
                 "id": "custom.width",
-                "value": 105
+                "value": 85
               },
               {
                 "id": "custom.filterable",
@@ -730,6 +774,10 @@
               {
                 "id": "decimals",
                 "value": 0
+              },
+              {
+                "id": "displayName",
+                "value": "Compat"
               }
             ]
           },
@@ -741,7 +789,7 @@
             "properties": [
               {
                 "id": "custom.width",
-                "value": 145
+                "value": 150
               },
               {
                 "id": "custom.filterable",
@@ -762,6 +810,10 @@
                     }
                   }
                 ]
+              },
+              {
+                "id": "displayName",
+                "value": "Owner"
               }
             ]
           },
@@ -773,7 +825,7 @@
             "properties": [
               {
                 "id": "custom.width",
-                "value": 130
+                "value": 85
               },
               {
                 "id": "custom.filterable",
@@ -809,6 +861,10 @@
               {
                 "id": "description",
                 "value": "AUTO_CLOSE, AUTO_SHRINK, page verification other than CHECKSUM, and TRUSTWORTHY (ignored for msdb). OK means none were found."
+              },
+              {
+                "id": "displayName",
+                "value": "Flags"
               }
             ]
           }
@@ -839,7 +895,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 10
+        "y": 12
       },
       "targets": [
         {
@@ -909,7 +965,7 @@
         "h": 8,
         "w": 16,
         "x": 8,
-        "y": 10
+        "y": 12
       },
       "targets": [
         {
@@ -1053,7 +1109,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 18
+        "y": 20
       },
       "targets": [
         {
@@ -1106,7 +1162,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 18
+        "y": 20
       },
       "targets": [
         {
@@ -1159,7 +1215,7 @@
         "h": 9,
         "w": 12,
         "x": 0,
-        "y": 26
+        "y": 28
       },
       "targets": [
         {
@@ -1230,7 +1286,7 @@
         "h": 9,
         "w": 12,
         "x": 12,
-        "y": 26
+        "y": 28
       },
       "targets": [
         {
@@ -1287,7 +1343,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 35
+        "y": 37
       },
       "targets": [
         {
