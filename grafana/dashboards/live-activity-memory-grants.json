@@ -152,7 +152,7 @@
       "icon": "bolt",
       "keepTime": false,
       "includeVars": false,
-      "targetBlank": true,
+      "targetBlank": false,
       "tooltip": "plan-bridge: active and recent alerts; Alert Config is available from this page",
       "asDropdown": false,
       "tags": []
@@ -164,7 +164,7 @@
       "icon": "external link",
       "keepTime": false,
       "includeVars": false,
-      "targetBlank": true,
+      "targetBlank": false,
       "tooltip": "plan-bridge: plan_visualizer_v4.html",
       "asDropdown": false,
       "tags": []
@@ -176,7 +176,7 @@
       "icon": "external link",
       "keepTime": false,
       "includeVars": false,
-      "targetBlank": true,
+      "targetBlank": false,
       "tooltip": "plan-bridge: Always On failover tracker (acknowledge failovers here)",
       "asDropdown": false,
       "tags": []
@@ -804,7 +804,7 @@
                   {
                     "title": "Open the live plan in plan_visualizer_v4",
                     "url": "http://localhost:8080/live-plan?target=${__data.fields.target_name}&session_id=${__data.fields.session_id}&plan_handle=${__data.fields.plan_handle}",
-                    "targetBlank": true
+                    "targetBlank": false
                   }
                 ]
               },
@@ -835,7 +835,7 @@
                   {
                     "title": "Open the live plan in plan_visualizer_v4",
                     "url": "http://localhost:8080/live-plan?target=${__data.fields.target_name}&session_id=${__data.fields.session_id}&plan_handle=${__data.fields.plan_handle}",
-                    "targetBlank": true
+                    "targetBlank": false
                   }
                 ]
               },
@@ -1207,7 +1207,7 @@
                   {
                     "title": "Open the live plan in plan_visualizer_v4",
                     "url": "http://localhost:8080/live-plan?target=${__data.fields.target_name}&session_id=${__data.fields.session_id}&plan_handle=${__data.fields.plan_handle}",
-                    "targetBlank": true
+                    "targetBlank": false
                   }
                 ]
               },

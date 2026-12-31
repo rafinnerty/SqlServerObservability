@@ -172,6 +172,22 @@ def check_dashboards(metrics: set[str]) -> None:
                   if re.sub(r"[^a-z]", "", (title or "").lower()) == "alerts"]
         if len(alerts) != 1 or not re.match(r"^https?://.+/alerts$", alerts[0]):
             err(f"{rel(path)}: top navigation needs one Alerts link to plan-bridge /alerts")
+        def check_same_tab(node, where):
+            if isinstance(node, dict):
+                if "targetBlank" in node and node["targetBlank"] is not False:
+                    err(f"{rel(path)}: {where} opens a new tab; set targetBlank to false")
+                if "url" in node and "links[" in where and node.get("targetBlank") is not False:
+                    err(f"{rel(path)}: link must explicitly set targetBlank to false ({where})")
+                for key, value in node.items():
+                    check_same_tab(value, f"{where}.{key}")
+            elif isinstance(node, list):
+                for i, value in enumerate(node):
+                    check_same_tab(value, f"{where}[{i}]")
+            elif isinstance(node, str) and re.search(r"""target\s*=\s*["']?_blank""", node, re.I):
+                err(f"{rel(path)}: {where} contains an HTML link that opens a new tab")
+
+        check_same_tab(d.get("links") or [], "links")
+        check_same_tab(d.get("panels") or [], "panels")
         if any("/alerts/config" in (url or "") or
                re.sub(r"[^a-z]", "", (title or "").lower()) == "alertconfig" for title, url in links):
             err(f"{rel(path)}: Alert Config belongs on the Alerts page, not in the top navigation")

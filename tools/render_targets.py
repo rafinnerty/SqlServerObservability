@@ -190,7 +190,7 @@ ALERTS_LINK = {
     "icon": "bolt",
     "keepTime": False,
     "includeVars": False,
-    "targetBlank": True,
+    "targetBlank": False,
     "tooltip": "plan-bridge: active and recent alerts; Alert Config is available from this page",
     "asDropdown": False,
     "tags": [],
@@ -277,6 +277,15 @@ def ensure_navigation_links(text: str) -> str:
     return text
 
 
+def ensure_same_tab_links(text: str) -> str:
+    """Make every dashboard navigation, panel and data link open in the current tab."""
+    try:
+        json.loads(text)
+    except ValueError:
+        return text
+    return re.sub(r'("targetBlank"\s*:\s*)true\b', r'\1false', text)
+
+
 def outputs(inv: dict) -> dict[str, str]:
     files = {
         "sql_exporter/sql_exporter.yml": render_sql_exporter(inv),
@@ -287,7 +296,7 @@ def outputs(inv: dict) -> dict[str, str]:
         with open(path, encoding="utf-8") as fh:
             current = fh.read().replace("\r\n", "\n")
         files[os.path.relpath(path, ROOT).replace(os.sep, "/")] = render_dashboard(
-            ensure_navigation_links(current), inv["public_urls"]["plan_bridge"])
+            ensure_navigation_links(ensure_same_tab_links(current)), inv["public_urls"]["plan_bridge"])
     alerts_path = os.path.join(ROOT, alerts_config.ALERTS_FILE_NAME)
     files[alerts_config.RULES_FILE_REL] = alerts_config.render_alert_rules_yml(
         alerts_config.load_alerts_config(alerts_path))

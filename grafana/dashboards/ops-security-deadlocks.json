@@ -133,7 +133,7 @@
       "icon": "bolt",
       "keepTime": false,
       "includeVars": false,
-      "targetBlank": true,
+      "targetBlank": false,
       "tooltip": "plan-bridge: active and recent alerts; Alert Config is available from this page",
       "asDropdown": false,
       "tags": []
@@ -145,7 +145,7 @@
       "icon": "external link",
       "keepTime": false,
       "includeVars": false,
-      "targetBlank": true,
+      "targetBlank": false,
       "tooltip": "plan-bridge: plan_visualizer_v4.html",
       "asDropdown": false,
       "tags": []
@@ -157,7 +157,7 @@
       "icon": "external link",
       "keepTime": false,
       "includeVars": false,
-      "targetBlank": true,
+      "targetBlank": false,
       "tooltip": "plan-bridge: Always On failover tracker (acknowledge failovers here)",
       "asDropdown": false,
       "tags": []
@@ -972,7 +972,7 @@
                   {
                     "title": "Open in the Deadlock Analyzer",
                     "url": "http://localhost:8080/deadlock?target=${__data.fields.target_name}&ts=${__data.fields.event_ts}",
-                    "targetBlank": true
+                    "targetBlank": false
                   }
                 ]
               },
@@ -1003,7 +1003,7 @@
                   {
                     "title": "Open in the Deadlock Analyzer",
                     "url": "http://localhost:8080/deadlock?target=${__data.fields.target_name}&ts=${__data.fields.event_ts}",
-                    "targetBlank": true
+                    "targetBlank": false
                   }
                 ]
               },

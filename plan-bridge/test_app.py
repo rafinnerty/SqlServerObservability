@@ -1309,3 +1309,91 @@ class NavigationTests(FailoverTestBase):
         self.assertIn("https://sqlmon.example.com/bridge/alerts",
                       [l["url"] for l in json.loads(custom)["links"]])
         self.assertEqual(rt.ensure_navigation_links(custom), custom)
+
+    def test_all_dashboard_links_open_in_same_tab(self):
+        import glob
+        import re
+
+        def check(node, where):
+            if isinstance(node, dict):
+                if "targetBlank" in node:
+                    self.assertIs(node["targetBlank"], False, f"{where}: {node.get('title')}")
+                if "url" in node and "links[" in where:
+                    self.assertIs(node.get("targetBlank"), False, f"{where}: {node.get('title')}")
+                for key, value in node.items():
+                    check(value, f"{where}.{key}")
+            elif isinstance(node, list):
+                for i, value in enumerate(node):
+                    check(value, f"{where}[{i}]")
+            elif isinstance(node, str):
+                self.assertIsNone(re.search(r"""target\s*=\s*["']?_blank""", node, re.I), where)
+
+        for path in sorted(glob.glob(os.path.join(REPO_ROOT, "grafana", "dashboards", "*.json"))):
+            with open(path, encoding="utf-8") as fh:
+                doc = json.load(fh)
+            check(doc, os.path.basename(path))
+
+        rt = load_render_targets()
+        self.assertIs(rt.ALERTS_LINK["targetBlank"], False)
+        legacy = json.dumps({"links": [{"title": "Alerts", "url": "/alerting/list", "targetBlank": True}],
+                             "panels": [{"links": [{"title": "Plan", "url": "/", "targetBlank": True}],
+                                         "fieldConfig": {"defaults": {"links": [
+                                             {"title": "Plan", "url": "/", "targetBlank": True}]}}}]})
+        migrated = json.loads(rt.ensure_navigation_links(rt.ensure_same_tab_links(legacy)))
+        check(migrated, "migrated dashboard")
+
+    def test_plan_bridge_links_open_in_same_tab(self):
+        import glob
+        import re
+        from html.parser import HTMLParser
+
+        class Links(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.bad = []
+                self.count = 0
+
+            def handle_starttag(self, tag, attrs):
+                a = dict(attrs)
+                if tag in ("a", "area", "form"):
+                    self.count += 1
+                    if (a.get("target") or "").lower() not in ("", "_self"):
+                        self.bad.append(a)
+                if tag == "base" and a.get("target"):
+                    self.bad.append(a)
+
+        target = sorted(app.TARGETS)[0]
+        paths = ["/", f"/plan?target={target}&db=master&plan_id=7",
+                 f"/live-plan?target={target}&session_id=57", f"/deadlock?target={target}",
+                 "/alerts", "/alerts?all=1", "/alerts/config", "/ag-failovers"]
+        for path in paths:
+            with self.subTest(path=path):
+                status, body = self.get(path)
+                self.assertEqual(status, 200)
+                parser = Links()
+                parser.feed(body)
+                self.assertGreater(parser.count, 0)
+                self.assertEqual(parser.bad, [])
+
+        # Keep new-tab behavior only for the visualizer's external "Reference reading" links.
+        external_refs = """<a href="${u}" target="_blank" rel="noopener">${esc(t)}</a>"""
+        sources = glob.glob(os.path.join(REPO_ROOT, "plan-bridge", "*.py"))
+        sources += glob.glob(os.path.join(REPO_ROOT, "plan-bridge", "static", "**", "*"), recursive=True)
+        for path in sources:
+            if not os.path.isfile(path) or os.path.basename(path) == "test_app.py":
+                continue
+            with open(path, encoding="utf-8") as fh:
+                source = fh.read()
+            if os.path.basename(path) == "plan_visualizer_v4.html":
+                self.assertEqual(source.count(external_refs), 1)
+                source = source.replace(external_refs, "")
+                refs = re.search(r"const REF_LINKS=\[(.*?)\];", source, re.S)
+                self.assertIsNotNone(refs)
+                urls = re.findall(r"'(https?://[^']+)'", refs.group(1))
+                self.assertTrue(urls)
+                for url in urls:
+                    host = urllib.parse.urlsplit(url).hostname
+                    self.assertIn(host, ("learn.microsoft.com", "erikdarling.com", "www.brentozar.com"))
+            with self.subTest(source=os.path.relpath(path, REPO_ROOT)):
+                self.assertIsNone(re.search(r"""target\s*=\s*\\?["']?_(?:blank|new)""", source, re.I))
+                self.assertIsNone(re.search(r"window\s*\.\s*open\s*\(", source))
