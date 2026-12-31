@@ -1,6 +1,6 @@
 {
   "uid": "live-activity-memory-grants",
-  "title": "SQL Server Live Activity & Memory Grants",
+  "title": "SQL Server Live Activity",
   "description": "sp_WhoIsActive-style live activity: running requests, blocking chains, workspace memory grants and TempDB task space, with one-click live plans in plan_visualizer_v4.html (plan-bridge /live-plan).",
   "tags": [
     "sql-server",

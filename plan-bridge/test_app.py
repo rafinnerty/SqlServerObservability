@@ -831,18 +831,19 @@ class OverviewDomainSummaryTests(unittest.TestCase):
     # title: (url prefix, gridPos x, y, w, h)
     CARDS = {
         "Instances Up": ("/d/sql-server-performance", 0, 0, 6, 2),
-        "Long-Running Jobs": ("/d/ops-security-deadlocks", 18, 0, 6, 2),
+        "Long-Running Jobs": ("/d/sql-server-agent", 18, 0, 6, 2),
         "Performance \u00b7 Batch Req/s": ("/d/sql-server-performance", 0, 2, 6, 3),
-        "Live Activity \u00b7 Blocked": ("/d/live-activity-memory-grants", 6, 2, 6, 3),
-        "Query Store \u00b7 PLE (s)": ("/d/query-store-drilldown", 12, 2, 6, 3),
-        "DBs & Storage \u00b7 CHECKDB Overdue": ("/d/storage-capacity-trending", 18, 2, 6, 3),
-        "Always On \u00b7 Sync Issues": ("/d/always-on-ag-deep-dive", 0, 5, 6, 3),
-        "Ops & Deadlocks \u00b7 Failed Jobs (24h)": ("/d/ops-security-deadlocks", 6, 5, 6, 3),
-        "Index & Stats \u00b7 SQL Uptime": ("/d/index-statistics-health", 12, 5, 6, 3),
-        "Security \u00b7 Failed Logins (24h)": ("/d/security-drift-watch", 18, 5, 6, 3),
-        "Host OS \u00b7 CPU %": ("/d/host-os-metrics", 0, 8, 8, 3),
-        "Plan Visualizer": ("PLAN_BRIDGE/", 8, 8, 8, 3),
-        "Alert Config": ("PLAN_BRIDGE/alerts/config", 16, 8, 8, 3),
+        "Live Activity \u00b7 Running / Grants": ("/d/live-activity-memory-grants", 6, 2, 6, 3),
+        "Always On \u00b7 Sync Issues": ("/d/always-on-ag-deep-dive", 12, 2, 6, 3),
+        "SQL Agent \u00b7 Failed Jobs (24h)": ("/d/sql-server-agent", 18, 2, 6, 3),
+        "Databases \u00b7 CHECKDB Overdue": ("/d/sql-server-databases", 0, 5, 6, 3),
+        "Storage \u00b7 Min Disk Free %": ("/d/storage-capacity-trending", 6, 5, 6, 3),
+        "Operational \u00b7 Backup / Errors": ("/d/sql-server-operational", 12, 5, 6, 3),
+        "Locking & Deadlocks \u00b7 Blocked": ("/d/sql-server-locking-deadlocks", 18, 5, 6, 3),
+        "Indexes & Statistics \u00b7 SQL Uptime": ("/d/index-statistics-health", 0, 8, 6, 3),
+        "Security \u00b7 Failed Logins (24h)": ("/d/security-drift-watch", 6, 8, 6, 3),
+        "Host Metrics \u00b7 CPU %": ("/d/host-os-metrics", 12, 8, 6, 3),
+        "Plan Visualizer": ("PLAN_BRIDGE/", 18, 8, 6, 3),
     }
 
     def load(self, name):
@@ -856,7 +857,7 @@ class OverviewDomainSummaryTests(unittest.TestCase):
         self.assertTrue(base)
         self.assertFalse([p for p in d["panels"] if p["type"] == "timeseries"],
                          "trend charts belong on the Performance dashboard")
-        self.assertEqual(len(d["panels"]), 15)
+        self.assertEqual(len(d["panels"]), 16)
         panels = {p["title"]: p for p in d["panels"]}
         boxes = []
         for title, (url, x, y, w, h) in self.CARDS.items():
@@ -887,8 +888,12 @@ class OverviewDomainSummaryTests(unittest.TestCase):
                 self.assertFalse(overlap)
         self.assertLessEqual(max(g["y"] + g["h"] for g in boxes), 11)
         self.assertIn("mssql_batch_requests_total", json.dumps(panels["Performance \u00b7 Batch Req/s"]["targets"]))
-        self.assertIn("mssql_alert_rules_enabled", json.dumps(panels["Alert Config"]["targets"]))
         self.assertEqual(panels["Plan Visualizer"]["targets"][0]["expr"], "vector(1)")
+        self.assertEqual(len({p["id"] for p in d["panels"]}), 16)
+        self.assertIn("mssql_memory_grants_pending", json.dumps(panels["Live Activity \u00b7 Running / Grants"]["targets"]))
+        self.assertIn("mssql_volume_available_bytes", json.dumps(panels["Storage \u00b7 Min Disk Free %"]["targets"]))
+        self.assertIn("mssql_backup_age_hours", json.dumps(panels["Operational \u00b7 Backup / Errors"]["targets"]))
+        self.assertIn("mssql_blocked_sessions", json.dumps(panels["Locking & Deadlocks \u00b7 Blocked"]["targets"]))
 
     def test_performance_dashboard_has_overview_trend_charts(self):
         perf = self.load("performance-trends.json")
@@ -896,10 +901,14 @@ class OverviewDomainSummaryTests(unittest.TestCase):
         self.assertEqual(perf["title"], "SQL Server Performance")
         self.assertIn("sql-server", perf["tags"])
         overview = self.load("sql-server-overview.json")
-        self.assertEqual(perf["templating"], overview["templating"])
+        self.assertEqual(perf["templating"]["list"][0], overview["templating"]["list"][0])
+        names = [v["name"] for v in perf["templating"]["list"]]
+        self.assertEqual(names, ["target", "ds", "database", "top_n", "sort_by", "query_id"])
+        qid = [v for v in perf["templating"]["list"] if v["name"] == "query_id"][0]
+        self.assertEqual(qid.get("allValue"), "0")
         self.assertEqual(perf["time"], overview["time"])
         self.assertEqual(perf["refresh"], overview["refresh"])
-        charts = perf["panels"]
+        charts = [p for p in perf["panels"] if p["type"] == "timeseries" and p["gridPos"]["y"] < 34]
         self.assertEqual(len(charts), 8)
         self.assertTrue(all(p["type"] == "timeseries" for p in charts))
         self.assertEqual(min(p["gridPos"]["y"] for p in charts), 0)
@@ -914,6 +923,43 @@ class OverviewDomainSummaryTests(unittest.TestCase):
             "Buffer Cache Hit Ratio (%)", "Signal Wait % (CPU pressure indicator)",
             "Top Wait Time by wait_type (ms/sec)", "Data & Log I/O Latency (ms/IO)",
             "Always On AG Log Send & Redo Queue (KB)"]))
+        qs = [p for p in perf["panels"] if p["gridPos"]["y"] >= 34]
+        self.assertEqual([p["title"] for p in qs], ["Query Store Drill-Down", "Top N Expensive Queries (Query Store)",
+                                                   "Query Performance Trend (Duration & CPU)",
+                                                   "Multi-Plan / Potential Plan Regressions"])
+        self.assertEqual(len({p["id"] for p in perf["panels"]}), len(perf["panels"]))
+
+    def test_domain_taxonomy_dashboards(self):
+        import glob
+        expected = {
+            "sql-server-overview": "SQL Server Overview",
+            "sql-server-performance": "SQL Server Performance",
+            "always-on-ag-deep-dive": "SQL Server Always On",
+            "sql-server-agent": "SQL Server SQL Agent",
+            "live-activity-memory-grants": "SQL Server Live Activity",
+            "sql-server-databases": "SQL Server Databases",
+            "storage-capacity-trending": "SQL Server Storage",
+            "sql-server-operational": "SQL Server Operational",
+            "sql-server-locking-deadlocks": "SQL Server Locking & Deadlocks",
+            "index-statistics-health": "SQL Server Indexes & Statistics",
+            "security-drift-watch": "SQL Server Security",
+            "host-os-metrics": "SQL Server Host Metrics",
+        }
+        found = {}
+        for path in glob.glob(os.path.join(REPO_ROOT, "grafana", "dashboards", "*.json")):
+            with open(path, encoding="utf-8") as fh:
+                d = json.load(fh)
+            found[d["uid"]] = d["title"]
+            self.assertIn("sql-server", d["tags"])
+            self.assertEqual([l["title"] for l in d["links"]], ["Overview", "Dashboards"])
+        self.assertEqual(found, expected)
+        agent = self.load("sql-agent.json")
+        self.assertIn("long_running_min", [v["name"] for v in agent["templating"]["list"]])
+        storage = self.load("storage-capacity-trending.json")
+        self.assertNotIn("Database Health Summary", [p.get("title") for p in storage["panels"]])
+        self.assertEqual(min(p["gridPos"]["y"] for p in storage["panels"]), 0)
+        databases = self.load("databases.json")
+        self.assertIn("Database Health Summary", [p.get("title") for p in databases["panels"]])
 
 
 
@@ -1548,7 +1594,7 @@ class LongRunningThresholdTests(unittest.TestCase):
                "(max(mssql_agent_long_running_threshold_minutes) or vector(60))) or "
                "(0 * max by (target) (mssql_instance_up{target=~\"$target\"}))")
         for name, title in (("sql-server-overview.json", "Long-Running Jobs"),
-                            ("ops-security-deadlocks.json", "Long-Running Agent Jobs")):
+                            ("sql-agent.json", "Long-Running Agent Jobs")):
             with open(os.path.join(REPO_ROOT, "grafana", "dashboards", name), encoding="utf-8") as fh:
                 dash = json.load(fh)
             panel = [p for p in dash["panels"] if p.get("title") == title][0]
@@ -1556,7 +1602,7 @@ class LongRunningThresholdTests(unittest.TestCase):
                 self.assertEqual(panel["targets"][0]["expr"], kpi)
                 steps = panel["fieldConfig"]["defaults"]["thresholds"]["steps"]
                 self.assertEqual([(s["color"], s["value"]) for s in steps], [("green", None), ("red", 1)])
-        with open(os.path.join(REPO_ROOT, "grafana", "dashboards", "ops-security-deadlocks.json"), encoding="utf-8") as fh:
+        with open(os.path.join(REPO_ROOT, "grafana", "dashboards", "sql-agent.json"), encoding="utf-8") as fh:
             ops = json.load(fh)
         var = [v for v in ops["templating"]["list"] if v["name"] == "long_running_min"][0]
         self.assertEqual(var["hide"], 2)

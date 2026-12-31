@@ -1,6 +1,6 @@
 {
   "uid": "security-drift-watch",
-  "title": "SQL Server Security & sysadmin Drift Watch",
+  "title": "SQL Server Security",
   "description": "Privileged role drift (sysadmin / securityadmin membership trended in Prometheus), SQL logins with CHECK_POLICY / CHECK_EXPIRATION OFF, orphaned database users and failed-login spikes from the dba_observability_audit XE session. Least privilege: VIEW ANY DEFINITION + VIEW SERVER STATE, no securityadmin.",
   "tags": [
     "sql-server",

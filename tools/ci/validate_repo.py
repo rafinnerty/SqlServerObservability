@@ -287,7 +287,7 @@ def check_alerting(metrics: set[str]) -> None:
 def check_deadlock_visibility(metrics: set[str]) -> None:
     if "mssql_live_deadlock_cycles" not in metrics:
         err("collector metric mssql_live_deadlock_cycles is missing")
-    ops = os.path.join(ROOT, "grafana", "dashboards", "ops-security-deadlocks.json")
+    ops = os.path.join(ROOT, "grafana", "dashboards", "locking-deadlocks.json")
     live = os.path.join(ROOT, "grafana", "dashboards", "live-activity-memory-grants.json")
     for path, expect_range in ((ops, True), (live, False)):
         with open(path, encoding="utf-8") as fh:

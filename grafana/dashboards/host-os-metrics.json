@@ -1,6 +1,6 @@
 {
   "uid": "host-os-metrics",
-  "title": "Host OS Metrics",
+  "title": "SQL Server Host Metrics",
   "description": "Host operating system metrics for the SQL Server hosts: CPU, memory, disk space, latency and queue, network. Works with windows_exporter (Windows) and node_exporter (Linux); enable host_exporter per server in targets.yml.",
   "tags": [
     "sql-server",

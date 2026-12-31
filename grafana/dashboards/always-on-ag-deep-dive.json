@@ -1,6 +1,6 @@
 {
   "uid": "always-on-ag-deep-dive",
-  "title": "SQL Server Always On AG Deep-Dive",
+  "title": "SQL Server Always On",
   "description": "Always On availability group health: replica roles and topology, synchronization state, failover readiness, estimated RTO (redo_queue / redo_rate) and RPO (last_commit_time lag), and send/redo queue trends. Values are aggregated with max() by replica and database, so seeing the same pair from sql1 and sql2 is not double counted.",
   "tags": [
     "sql-server",

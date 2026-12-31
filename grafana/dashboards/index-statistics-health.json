@@ -1,6 +1,6 @@
 {
   "uid": "index-statistics-health",
-  "title": "SQL Server Index & Statistics Health",
+  "title": "SQL Server Indexes & Statistics",
   "description": "Stale statistics, unused write-heavy indexes, hot-page lock/latch contention and filtered missing-index candidates for the selected database, with an uptime banner because index usage DMVs reset on restart.",
   "tags": [
     "sql-server",
