@@ -36,100 +36,17 @@
       "tags": []
     },
     {
-      "title": "Live Activity",
-      "type": "link",
-      "url": "/d/live-activity-memory-grants",
-      "icon": "dashboard",
+      "title": "Dashboards",
+      "type": "dashboards",
+      "icon": "apps",
+      "tooltip": "Jump to any SQL Server dashboard",
+      "tags": [
+        "sql-server"
+      ],
+      "asDropdown": true,
       "keepTime": true,
       "includeVars": true,
-      "targetBlank": false,
-      "tooltip": "",
-      "asDropdown": false,
-      "tags": []
-    },
-    {
-      "title": "Query Store",
-      "type": "link",
-      "url": "/d/query-store-drilldown",
-      "icon": "dashboard",
-      "keepTime": true,
-      "includeVars": true,
-      "targetBlank": false,
-      "tooltip": "",
-      "asDropdown": false,
-      "tags": []
-    },
-    {
-      "title": "Index & Stats",
-      "type": "link",
-      "url": "/d/index-statistics-health",
-      "icon": "dashboard",
-      "keepTime": true,
-      "includeVars": true,
-      "targetBlank": false,
-      "tooltip": "",
-      "asDropdown": false,
-      "tags": []
-    },
-    {
-      "title": "DBs & Storage",
-      "type": "link",
-      "url": "/d/storage-capacity-trending",
-      "icon": "dashboard",
-      "keepTime": true,
-      "includeVars": true,
-      "targetBlank": false,
-      "tooltip": "",
-      "asDropdown": false,
-      "tags": []
-    },
-    {
-      "title": "Always On",
-      "type": "link",
-      "url": "/d/always-on-ag-deep-dive",
-      "icon": "dashboard",
-      "keepTime": true,
-      "includeVars": true,
-      "targetBlank": false,
-      "tooltip": "",
-      "asDropdown": false,
-      "tags": []
-    },
-    {
-      "title": "Ops & Deadlocks",
-      "type": "link",
-      "url": "/d/ops-security-deadlocks",
-      "icon": "dashboard",
-      "keepTime": true,
-      "includeVars": true,
-      "targetBlank": false,
-      "tooltip": "",
-      "asDropdown": false,
-      "tags": []
-    },
-    {
-      "title": "Security",
-      "type": "link",
-      "url": "/d/security-drift-watch",
-      "icon": "dashboard",
-      "keepTime": true,
-      "includeVars": true,
-      "targetBlank": false,
-      "tooltip": "",
-      "asDropdown": false,
-      "tags": []
-    },
-    {
-      "title": "Host OS",
-      "type": "link",
-      "url": "/d/host-os-metrics",
-      "icon": "dashboard",
-      "keepTime": true,
-      "includeVars": true,
-      "targetBlank": false,
-      "tooltip": "",
-      "asDropdown": false,
-      "tags": []
+      "targetBlank": false
     },
     {
       "title": "Alerts",

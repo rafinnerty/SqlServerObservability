@@ -1,7 +1,7 @@
 {
   "uid": "sql-server-overview",
   "title": "SQL Server Overview",
-  "description": "Lab overview for sql1 and sql2 (availability group AG_Lab), collected by burningalchemist/sql_exporter and stored in Prometheus.",
+  "description": "Estate command centre for sql1 and sql2 (availability group AG_Lab): an estate pulse strip (instances up, active alerts, AG failovers, long-running SQL Agent jobs), clickable domain summary cards for each detail dashboard, and estate trend charts. Collected by burningalchemist/sql_exporter and stored in Prometheus.",
   "tags": [
     "sql-server",
     "observability",
@@ -31,100 +31,17 @@
       "tags": []
     },
     {
-      "title": "Live Activity",
-      "type": "link",
-      "url": "/d/live-activity-memory-grants",
-      "icon": "dashboard",
+      "title": "Dashboards",
+      "type": "dashboards",
+      "icon": "apps",
+      "tooltip": "Jump to any SQL Server dashboard",
+      "tags": [
+        "sql-server"
+      ],
+      "asDropdown": true,
       "keepTime": true,
       "includeVars": true,
-      "targetBlank": false,
-      "tooltip": "",
-      "asDropdown": false,
-      "tags": []
-    },
-    {
-      "title": "Query Store",
-      "type": "link",
-      "url": "/d/query-store-drilldown",
-      "icon": "dashboard",
-      "keepTime": true,
-      "includeVars": true,
-      "targetBlank": false,
-      "tooltip": "",
-      "asDropdown": false,
-      "tags": []
-    },
-    {
-      "title": "Index & Stats",
-      "type": "link",
-      "url": "/d/index-statistics-health",
-      "icon": "dashboard",
-      "keepTime": true,
-      "includeVars": true,
-      "targetBlank": false,
-      "tooltip": "",
-      "asDropdown": false,
-      "tags": []
-    },
-    {
-      "title": "DBs & Storage",
-      "type": "link",
-      "url": "/d/storage-capacity-trending",
-      "icon": "dashboard",
-      "keepTime": true,
-      "includeVars": true,
-      "targetBlank": false,
-      "tooltip": "",
-      "asDropdown": false,
-      "tags": []
-    },
-    {
-      "title": "Always On",
-      "type": "link",
-      "url": "/d/always-on-ag-deep-dive",
-      "icon": "dashboard",
-      "keepTime": true,
-      "includeVars": true,
-      "targetBlank": false,
-      "tooltip": "",
-      "asDropdown": false,
-      "tags": []
-    },
-    {
-      "title": "Ops & Deadlocks",
-      "type": "link",
-      "url": "/d/ops-security-deadlocks",
-      "icon": "dashboard",
-      "keepTime": true,
-      "includeVars": true,
-      "targetBlank": false,
-      "tooltip": "",
-      "asDropdown": false,
-      "tags": []
-    },
-    {
-      "title": "Security",
-      "type": "link",
-      "url": "/d/security-drift-watch",
-      "icon": "dashboard",
-      "keepTime": true,
-      "includeVars": true,
-      "targetBlank": false,
-      "tooltip": "",
-      "asDropdown": false,
-      "tags": []
-    },
-    {
-      "title": "Host OS",
-      "type": "link",
-      "url": "/d/host-os-metrics",
-      "icon": "dashboard",
-      "keepTime": true,
-      "includeVars": true,
-      "targetBlank": false,
-      "tooltip": "",
-      "asDropdown": false,
-      "tags": []
+      "targetBlank": false
     },
     {
       "title": "Alerts",
@@ -219,7 +136,7 @@
     {
       "id": 1,
       "type": "stat",
-      "title": "Instance status",
+      "title": "Instances Up",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -303,9 +220,10 @@
       "description": "mssql_instance_up: 1 (UP) when the collector query succeeded on that SQL Server, 0 or missing when it did not. Unlike the automatic up metric, this ignores Prometheus scrape targets that are not SQL Server instances."
     },
     {
-      "id": 2,
+      "id": 15,
       "type": "stat",
-      "title": "Batch Requests/sec",
+      "title": "Active Alerts",
+      "description": "Grafana alert instances that are firing now (mssql_active_alerts from plan-bridge, based on the alert notifications Grafana sends to plan-bridge's webhook). Green OK when nothing is firing; red with the count when one or more alerts are firing. Click to view the alert notifications or to choose and tune alert rules.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -316,212 +234,15 @@
         "x": 6,
         "y": 0
       },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "editorMode": "code",
-          "expr": "sum by (target) (rate(mssql_batch_requests_total{target=~\"$target\"}[5m]))",
-          "legendFormat": "{{target}}",
-          "instant": true,
-          "range": false,
-          "refId": "A"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "reqps",
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "blue",
-                "value": null
-              }
-            ]
-          },
-          "color": {
-            "mode": "thresholds"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "colorMode": "value",
-        "graphMode": "area",
-        "textMode": "value_and_name",
-        "orientation": "auto",
-        "text": {
-          "titleSize": 12,
-          "valueSize": 20
-        }
-      }
-    },
-    {
-      "id": 3,
-      "type": "stat",
-      "title": "Page Life Expectancy (s)",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "h": 2,
-        "w": 6,
-        "x": 12,
-        "y": 0
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "editorMode": "code",
-          "expr": "mssql_page_life_expectancy_seconds{target=~\"$target\"}",
-          "legendFormat": "{{target}}",
-          "instant": true,
-          "range": false,
-          "refId": "A"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "s",
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "red",
-                "value": null
-              },
-              {
-                "color": "orange",
-                "value": 300
-              },
-              {
-                "color": "green",
-                "value": 1000
-              }
-            ]
-          },
-          "color": {
-            "mode": "thresholds"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "colorMode": "value",
-        "graphMode": "area",
-        "textMode": "value_and_name",
-        "orientation": "auto",
-        "text": {
-          "titleSize": 12,
-          "valueSize": 20
-        }
-      },
-      "description": "Lowest PLE across buffer nodes. The old '300 seconds' rule of thumb is not meaningful on servers with large memory; watch the trend."
-    },
-    {
-      "id": 4,
-      "type": "stat",
-      "title": "User Connections",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "h": 2,
-        "w": 6,
-        "x": 18,
-        "y": 0
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "editorMode": "code",
-          "expr": "mssql_user_connections{target=~\"$target\"}",
-          "legendFormat": "{{target}}",
-          "instant": true,
-          "range": false,
-          "refId": "A"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "blue",
-                "value": null
-              }
-            ]
-          },
-          "color": {
-            "mode": "thresholds"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "colorMode": "value",
-        "graphMode": "area",
-        "textMode": "value_and_name",
-        "orientation": "auto",
-        "text": {
-          "titleSize": 12,
-          "valueSize": 20
-        }
-      }
-    },
-    {
-      "id": 13,
-      "type": "stat",
-      "title": "AG Failover Status",
-      "description": "mssql_ag_unacknowledged_failover from plan-bridge: 1 = the latest failover of the AG has not been acknowledged. Click to open the failover tracker and acknowledge it. Failovers are detected from AlwaysOn_health*.xel and live replica-role polling.",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "h": 2,
-        "w": 6,
-        "x": 0,
-        "y": 2
-      },
       "links": [
         {
-          "title": "Acknowledge failovers / history (plan-bridge)",
-          "url": "http://localhost:8080/ag-failovers",
+          "title": "View Alerts",
+          "url": "http://localhost:8080/alerts",
+          "targetBlank": false
+        },
+        {
+          "title": "Configure Alerts",
+          "url": "http://localhost:8080/alerts/config",
           "targetBlank": false
         }
       ],
@@ -532,8 +253,8 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "max by (ag_name) (mssql_ag_unacknowledged_failover)",
-          "legendFormat": "{{ag_name}}",
+          "expr": "max(mssql_active_alerts)",
+          "legendFormat": "Active alerts",
           "instant": true,
           "range": false,
           "refId": "A"
@@ -541,7 +262,7 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "short",
+          "unit": " firing",
           "noValue": "n/a",
           "thresholds": {
             "mode": "absolute",
@@ -569,37 +290,21 @@
                   "index": 0
                 }
               }
-            },
-            {
-              "type": "range",
-              "options": {
-                "from": 1,
-                "to": 1000000000,
-                "result": {
-                  "text": "Not OK",
-                  "color": "red",
-                  "index": 1
-                }
-              }
-            },
-            {
-              "type": "special",
-              "options": {
-                "match": "null+nan",
-                "result": {
-                  "text": "n/a",
-                  "color": "text"
-                }
-              }
             }
           ],
           "links": [
             {
-              "title": "Acknowledge in plan-bridge",
-              "url": "http://localhost:8080/ag-failovers",
+              "title": "View Alerts",
+              "url": "http://localhost:8080/alerts",
+              "targetBlank": false
+            },
+            {
+              "title": "Configure Alerts",
+              "url": "http://localhost:8080/alerts/config",
               "targetBlank": false
             }
-          ]
+          ],
+          "decimals": 0
         },
         "overrides": []
       },
@@ -627,7 +332,7 @@
     {
       "id": 14,
       "type": "stat",
-      "title": "Last AG Failover",
+      "title": "AG Failovers",
       "description": "How long ago the latest known failover of each availability group happened (mssql_ag_seconds_since_failover from plan-bridge). Green None when no failover is recorded; the elapsed time is red when the failover is unacknowledged and orange when it has been acknowledged. Click for the full failover and acknowledgement history.",
       "datasource": {
         "type": "prometheus",
@@ -636,8 +341,8 @@
       "gridPos": {
         "h": 2,
         "w": 6,
-        "x": 6,
-        "y": 2
+        "x": 12,
+        "y": 0
       },
       "links": [
         {
@@ -762,116 +467,6 @@
       }
     },
     {
-      "id": 15,
-      "type": "stat",
-      "title": "Active Alerts",
-      "description": "Grafana alert instances that are firing now (mssql_active_alerts from plan-bridge, based on the alert notifications Grafana sends to plan-bridge's webhook). Green OK when nothing is firing; red with the count when one or more alerts are firing. Click to view the alert notifications or to choose and tune alert rules.",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "h": 2,
-        "w": 6,
-        "x": 12,
-        "y": 2
-      },
-      "links": [
-        {
-          "title": "View Alerts",
-          "url": "http://localhost:8080/alerts",
-          "targetBlank": false
-        },
-        {
-          "title": "Configure Alerts",
-          "url": "http://localhost:8080/alerts/config",
-          "targetBlank": false
-        }
-      ],
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "editorMode": "code",
-          "expr": "max(mssql_active_alerts)",
-          "legendFormat": "Active alerts",
-          "instant": true,
-          "range": false,
-          "refId": "A"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": " firing",
-          "noValue": "n/a",
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              },
-              {
-                "color": "red",
-                "value": 1
-              }
-            ]
-          },
-          "color": {
-            "mode": "thresholds"
-          },
-          "mappings": [
-            {
-              "type": "value",
-              "options": {
-                "0": {
-                  "text": "OK",
-                  "color": "green",
-                  "index": 0
-                }
-              }
-            }
-          ],
-          "links": [
-            {
-              "title": "View Alerts",
-              "url": "http://localhost:8080/alerts",
-              "targetBlank": false
-            },
-            {
-              "title": "Configure Alerts",
-              "url": "http://localhost:8080/alerts/config",
-              "targetBlank": false
-            }
-          ],
-          "decimals": 0
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "colorMode": "background",
-        "graphMode": "none",
-        "textMode": "value_and_name",
-        "orientation": "auto",
-        "justifyMode": "auto",
-        "wideLayout": true,
-        "showPercentChange": false,
-        "text": {
-          "titleSize": 12,
-          "valueSize": 20
-        }
-      }
-    },
-    {
       "id": 16,
       "type": "stat",
       "title": "Long-Running Jobs",
@@ -884,7 +479,7 @@
         "h": 2,
         "w": 6,
         "x": 18,
-        "y": 2
+        "y": 0
       },
       "targets": [
         {
@@ -982,6 +577,780 @@
       ]
     },
     {
+      "id": 20,
+      "type": "stat",
+      "title": "Live Activity · Blocked",
+      "description": "Sessions currently blocked by another session (mssql_blocked_sessions). Green OK when none are blocked; red when one or more are blocked. Click to open Live Activity for this server.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 3,
+        "w": 6,
+        "x": 0,
+        "y": 2
+      },
+      "links": [
+        {
+          "title": "Open Live Activity",
+          "url": "/d/live-activity-memory-grants",
+          "targetBlank": false
+        }
+      ],
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "mssql_blocked_sessions{target=~\"$target\"}",
+          "legendFormat": "{{target}}",
+          "instant": true,
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "noValue": "n/a",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "OK",
+                  "color": "green",
+                  "index": 0
+                }
+              }
+            }
+          ],
+          "links": [
+            {
+              "title": "Open Live Activity",
+              "url": "/d/live-activity-memory-grants?var-target=${__field.labels.target}",
+              "targetBlank": false
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "auto",
+        "justifyMode": "auto",
+        "wideLayout": true,
+        "showPercentChange": false,
+        "text": {
+          "titleSize": 13,
+          "valueSize": 24
+        }
+      }
+    },
+    {
+      "id": 21,
+      "type": "stat",
+      "title": "Query Store · PLE (s)",
+      "description": "Page Life Expectancy in seconds (mssql_page_life_expectancy_seconds): red below 300 s, orange 300-999 s, green 1000 s or more. Query Store itself is queried directly from SQL Server, so PLE is the headline memory-pressure indicator here. Click to open the Query Store drill-down.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 3,
+        "w": 6,
+        "x": 6,
+        "y": 2
+      },
+      "links": [
+        {
+          "title": "Open Query Store",
+          "url": "/d/query-store-drilldown",
+          "targetBlank": false
+        }
+      ],
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "mssql_page_life_expectancy_seconds{target=~\"$target\"}",
+          "legendFormat": "{{target}}",
+          "instant": true,
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "noValue": "n/a",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 300
+              },
+              {
+                "color": "green",
+                "value": 1000
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "links": [
+            {
+              "title": "Open Query Store",
+              "url": "/d/query-store-drilldown?var-target=${__field.labels.target}",
+              "targetBlank": false
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "auto",
+        "justifyMode": "auto",
+        "wideLayout": true,
+        "showPercentChange": false,
+        "text": {
+          "titleSize": 13,
+          "valueSize": 24
+        }
+      }
+    },
+    {
+      "id": 22,
+      "type": "stat",
+      "title": "DBs & Storage · CHECKDB Overdue",
+      "description": "Databases whose last good DBCC CHECKDB is more than 7 days ago, or that have never had one (mssql_checkdb_age_days > 7). Green OK when every database is current; red otherwise. Click to open DBs & Storage for this server.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 3,
+        "w": 6,
+        "x": 12,
+        "y": 2
+      },
+      "links": [
+        {
+          "title": "Open DBs & Storage",
+          "url": "/d/storage-capacity-trending",
+          "targetBlank": false
+        }
+      ],
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "count by (target) (mssql_checkdb_age_days{target=~\"$target\"} > 7) or (0 * max by (target) (mssql_instance_up{target=~\"$target\"}))",
+          "legendFormat": "{{target}}",
+          "instant": true,
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "noValue": "n/a",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "OK",
+                  "color": "green",
+                  "index": 0
+                }
+              }
+            }
+          ],
+          "links": [
+            {
+              "title": "Open DBs & Storage",
+              "url": "/d/storage-capacity-trending?var-target=${__field.labels.target}",
+              "targetBlank": false
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "auto",
+        "justifyMode": "auto",
+        "wideLayout": true,
+        "showPercentChange": false,
+        "text": {
+          "titleSize": 13,
+          "valueSize": 24
+        }
+      }
+    },
+    {
+      "id": 23,
+      "type": "stat",
+      "title": "Always On · Sync Issues",
+      "description": "Availability group replicas whose synchronization health is not HEALTHY (mssql_ag_replica_sync_health != 2), as seen from this server. Green OK when every replica is healthy; red otherwise. Click to open Always On for this server.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 3,
+        "w": 6,
+        "x": 18,
+        "y": 2
+      },
+      "links": [
+        {
+          "title": "Open Always On",
+          "url": "/d/always-on-ag-deep-dive",
+          "targetBlank": false
+        }
+      ],
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "count by (target) (mssql_ag_replica_sync_health{target=~\"$target\"} != 2) or (0 * max by (target) (mssql_instance_up{target=~\"$target\"}))",
+          "legendFormat": "{{target}}",
+          "instant": true,
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "noValue": "n/a",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "OK",
+                  "color": "green",
+                  "index": 0
+                }
+              }
+            }
+          ],
+          "links": [
+            {
+              "title": "Open Always On",
+              "url": "/d/always-on-ag-deep-dive?var-target=${__field.labels.target}",
+              "targetBlank": false
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "auto",
+        "justifyMode": "auto",
+        "wideLayout": true,
+        "showPercentChange": false,
+        "text": {
+          "titleSize": 13,
+          "valueSize": 24
+        }
+      }
+    },
+    {
+      "id": 24,
+      "type": "stat",
+      "title": "Ops & Deadlocks · Failed Jobs (24h)",
+      "description": "SQL Agent jobs that failed in the last 24 hours (mssql_agent_failed_jobs_24h). Green OK when none failed; red otherwise. Click to open Ops & Deadlocks for this server.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 3,
+        "w": 6,
+        "x": 0,
+        "y": 5
+      },
+      "links": [
+        {
+          "title": "Open Ops & Deadlocks",
+          "url": "/d/ops-security-deadlocks",
+          "targetBlank": false
+        }
+      ],
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "mssql_agent_failed_jobs_24h{target=~\"$target\"} or on(target) (0 * max by (target) (mssql_instance_up{target=~\"$target\"}))",
+          "legendFormat": "{{target}}",
+          "instant": true,
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "noValue": "n/a",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "OK",
+                  "color": "green",
+                  "index": 0
+                }
+              }
+            }
+          ],
+          "links": [
+            {
+              "title": "Open Ops & Deadlocks",
+              "url": "/d/ops-security-deadlocks?var-target=${__field.labels.target}",
+              "targetBlank": false
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "auto",
+        "justifyMode": "auto",
+        "wideLayout": true,
+        "showPercentChange": false,
+        "text": {
+          "titleSize": 13,
+          "valueSize": 24
+        }
+      }
+    },
+    {
+      "id": 25,
+      "type": "stat",
+      "title": "Index & Stats · SQL Uptime",
+      "description": "Time since SQL Server started (mssql_uptime_seconds). Index and statistics usage DMVs reset at every restart, so a short uptime means the Index & Stats views only cover a short window. Click to open Index & Stats for this server.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 3,
+        "w": 6,
+        "x": 6,
+        "y": 5
+      },
+      "links": [
+        {
+          "title": "Open Index & Stats",
+          "url": "/d/index-statistics-health",
+          "targetBlank": false
+        }
+      ],
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "mssql_uptime_seconds{target=~\"$target\"}",
+          "legendFormat": "{{target}}",
+          "instant": true,
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "dtdurations",
+          "decimals": 0,
+          "noValue": "n/a",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "links": [
+            {
+              "title": "Open Index & Stats",
+              "url": "/d/index-statistics-health?var-target=${__field.labels.target}",
+              "targetBlank": false
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "auto",
+        "justifyMode": "auto",
+        "wideLayout": true,
+        "showPercentChange": false,
+        "text": {
+          "titleSize": 13,
+          "valueSize": 24
+        }
+      }
+    },
+    {
+      "id": 26,
+      "type": "stat",
+      "title": "Security · Failed Logins (24h)",
+      "description": "Failed SQL Server logins in the last 24 hours (mssql_failed_logins_24h). Green OK when none; orange for 1-9; red for 10 or more. Click to open Security for this server.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 3,
+        "w": 6,
+        "x": 12,
+        "y": 5
+      },
+      "links": [
+        {
+          "title": "Open Security",
+          "url": "/d/security-drift-watch",
+          "targetBlank": false
+        }
+      ],
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "mssql_failed_logins_24h{target=~\"$target\"} or on(target) (0 * max by (target) (mssql_instance_up{target=~\"$target\"}))",
+          "legendFormat": "{{target}}",
+          "instant": true,
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "noValue": "n/a",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 10
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "OK",
+                  "color": "green",
+                  "index": 0
+                }
+              }
+            }
+          ],
+          "links": [
+            {
+              "title": "Open Security",
+              "url": "/d/security-drift-watch?var-target=${__field.labels.target}",
+              "targetBlank": false
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "auto",
+        "justifyMode": "auto",
+        "wideLayout": true,
+        "showPercentChange": false,
+        "text": {
+          "titleSize": 13,
+          "valueSize": 24
+        }
+      }
+    },
+    {
+      "id": 27,
+      "type": "stat",
+      "title": "Host OS · CPU %",
+      "description": "Host CPU utilisation (windows_exporter, with the windows_cpu_time_total / windows_cpu_time_seconds_total / node_cpu_seconds_total fallbacks used on Host OS). Green below 80%, orange 80-89%, red 90% or more. Click to open Host OS for this server.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 3,
+        "w": 6,
+        "x": 18,
+        "y": 5
+      },
+      "links": [
+        {
+          "title": "Open Host OS",
+          "url": "/d/host-os-metrics",
+          "targetBlank": false
+        }
+      ],
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "100 * (1 - avg by (target) (rate(windows_cpu_time_total{job=\"host_os\",target=~\"$target\",mode=\"idle\"}[5m]))) or 100 * (1 - avg by (target) (rate(windows_cpu_time_seconds_total{job=\"host_os\",target=~\"$target\",mode=\"idle\"}[5m]))) or 100 * (1 - avg by (target) (rate(node_cpu_seconds_total{job=\"host_os\",target=~\"$target\",mode=\"idle\"}[5m])))",
+          "legendFormat": "{{target}}",
+          "instant": true,
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "decimals": 1,
+          "noValue": "n/a",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 80
+              },
+              {
+                "color": "red",
+                "value": 90
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "links": [
+            {
+              "title": "Open Host OS",
+              "url": "/d/host-os-metrics?var-host=${__field.labels.target}",
+              "targetBlank": false
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "auto",
+        "justifyMode": "auto",
+        "wideLayout": true,
+        "showPercentChange": false,
+        "text": {
+          "titleSize": 13,
+          "valueSize": 24
+        }
+      }
+    },
+    {
       "id": 5,
       "type": "timeseries",
       "title": "Batch Requests/sec",
@@ -993,7 +1362,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 4
+        "y": 8
       },
       "targets": [
         {
@@ -1045,7 +1414,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 4
+        "y": 8
       },
       "targets": [
         {
@@ -1097,7 +1466,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 12
+        "y": 16
       },
       "targets": [
         {
@@ -1149,7 +1518,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 12
+        "y": 16
       },
       "targets": [
         {
@@ -1203,7 +1572,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 12
+        "y": 16
       },
       "targets": [
         {
@@ -1256,7 +1625,7 @@
         "h": 9,
         "w": 24,
         "x": 0,
-        "y": 20
+        "y": 24
       },
       "targets": [
         {
@@ -1309,7 +1678,7 @@
         "h": 9,
         "w": 12,
         "x": 0,
-        "y": 29
+        "y": 33
       },
       "targets": [
         {
@@ -1373,7 +1742,7 @@
         "h": 9,
         "w": 12,
         "x": 12,
-        "y": 29
+        "y": 33
       },
       "targets": [
         {

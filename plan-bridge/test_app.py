@@ -825,6 +825,48 @@ class RenderTargetsTests(unittest.TestCase):
         self.assertEqual(len(yaml.safe_load(sx)["jobs"][0]["static_configs"][0]["targets"]), 3)
 
 
+
+class OverviewDomainSummaryTests(unittest.TestCase):
+    DOMAINS = {
+        "Live Activity \u00b7 Blocked": "/d/live-activity-memory-grants",
+        "Query Store \u00b7 PLE (s)": "/d/query-store-drilldown",
+        "DBs & Storage \u00b7 CHECKDB Overdue": "/d/storage-capacity-trending",
+        "Always On \u00b7 Sync Issues": "/d/always-on-ag-deep-dive",
+        "Ops & Deadlocks \u00b7 Failed Jobs (24h)": "/d/ops-security-deadlocks",
+        "Index & Stats \u00b7 SQL Uptime": "/d/index-statistics-health",
+        "Security \u00b7 Failed Logins (24h)": "/d/security-drift-watch",
+        "Host OS \u00b7 CPU %": "/d/host-os-metrics",
+    }
+
+    def test_overview_domain_summary_cards(self):
+        with open(os.path.join(REPO_ROOT, "grafana", "dashboards", "sql-server-overview.json"), encoding="utf-8") as fh:
+            d = json.load(fh)
+        panels = {p["title"]: p for p in d["panels"]}
+        boxes = []
+        for title, url in self.DOMAINS.items():
+            with self.subTest(card=title):
+                card = panels[title]
+                g = card["gridPos"]
+                self.assertEqual((g["w"], g["h"]), (6, 3))
+                self.assertIn(g["y"], (2, 5))
+                self.assertEqual(card["options"]["colorMode"], "background")
+                links = card["fieldConfig"]["defaults"].get("links") or []
+                self.assertTrue(links, title)
+                self.assertTrue(links[0]["url"].startswith(url), links[0]["url"])
+                var = "var-host=" if url == "/d/host-os-metrics" else "var-target="
+                self.assertIn(var + "${__field.labels.target}", links[0]["url"])
+                self.assertIs(links[0]["targetBlank"], False)
+            boxes.append(card["gridPos"])
+        for i, a in enumerate(boxes):
+            for b in boxes[i + 1:]:
+                overlap = (a["x"] < b["x"] + b["w"] and b["x"] < a["x"] + a["w"]
+                           and a["y"] < b["y"] + b["h"] and b["y"] < a["y"] + a["h"])
+                self.assertFalse(overlap)
+        charts = [p for p in d["panels"] if p["type"] == "timeseries"]
+        self.assertTrue(charts)
+        self.assertGreaterEqual(min(p["gridPos"]["y"] for p in charts), 8)
+
+
 if __name__ == "__main__":
     unittest.main()
 
@@ -1040,8 +1082,10 @@ class ActiveAlertsMetricTests(unittest.TestCase):
         card = panels["Active Alerts"]
         self.assertIn("mssql_active_alerts", json.dumps(card["targets"]))
         self.assertEqual(card["options"]["colorMode"], "background")
-        self.assertEqual([panels[t]["gridPos"]["w"] for t in ("AG Failover Status", "Last AG Failover", "Active Alerts", "Long-Running Jobs")],
+        self.assertEqual([panels[t]["gridPos"]["w"] for t in ("Instances Up", "Active Alerts", "AG Failovers", "Long-Running Jobs")],
                          [6, 6, 6, 6])
+        self.assertEqual([panels[t]["gridPos"]["y"] for t in ("Instances Up", "Active Alerts", "AG Failovers", "Long-Running Jobs")],
+                         [0, 0, 0, 0])
         urls = {l["url"] for l in card["links"]}
         self.assertTrue(any(u.endswith("/alerts") for u in urls))
         self.assertTrue(any(u.endswith("/alerts/config") for u in urls))
@@ -1277,6 +1321,14 @@ class NavigationTests(FailoverTestBase):
                 links = doc["links"]
                 pairs = [(l.get("title"), l.get("url")) for l in links]
                 self.assertIn(("Overview", "/d/sql-server-overview"), pairs)
+                self.assertEqual([t for t, _ in pairs],
+                                 ["Overview", "Dashboards", "Alerts", "Plan Visualizer", "Failovers"])
+                dropdown = [l for l in links if l.get("title") == "Dashboards"][0]
+                self.assertEqual(dropdown.get("type"), "dashboards")
+                self.assertIs(dropdown.get("asDropdown"), True)
+                self.assertIn("sql-server", dropdown.get("tags") or [])
+                self.assertIs(dropdown.get("targetBlank"), False)
+                self.assertIn("sql-server", doc.get("tags") or [])
                 alerts = [u for t, u in pairs if "alerts" in (t or "").lower()]
                 self.assertEqual(alerts, [rt.dashboard_bridge_base(json.dumps(doc)) + "/alerts"])
                 self.assertEqual(alerts, [base + "/alerts"])
@@ -1307,7 +1359,7 @@ class NavigationTests(FailoverTestBase):
 
         custom = rt.render_dashboard(migrated, "https://sqlmon.example.com/bridge")
         self.assertIn("https://sqlmon.example.com/bridge/alerts",
-                      [l["url"] for l in json.loads(custom)["links"]])
+                      [l.get("url") for l in json.loads(custom)["links"]])
         self.assertEqual(rt.ensure_navigation_links(custom), custom)
 
     def test_all_dashboard_links_open_in_same_tab(self):
