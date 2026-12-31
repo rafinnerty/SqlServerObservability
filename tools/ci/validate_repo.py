@@ -160,9 +160,7 @@ def check_dashboards(metrics: set[str]) -> None:
                     for m in METRIC_RE.findall(expr):
                         if m not in metrics:
                             err(f"{rel(path)}: panel '{p.get('title')}' uses unknown metric {m}")
-        # top navigation bar: identical on every dashboard, every /d/ link resolves.
-        # Slim bar: Overview, a Dashboards dropdown (dashboards tagged sql-server),
-        # only: Alerts, Plan Visualizer, Failovers and Alert Config are cards on Overview.
+        # top navigation bar: identical on every dashboard, every /d/ link resolves
         links = [(l.get("title"), l.get("url")) for l in d.get("links") or []]
         if reference_links is None:
             reference_links = links
@@ -170,16 +168,10 @@ def check_dashboards(metrics: set[str]) -> None:
             err(f"{rel(path)}: top navigation links differ from the other dashboards")
         if ("Overview", "/d/sql-server-overview") not in links:
             err(f"{rel(path)}: top navigation is missing the Overview link")
-        dropdowns = [l for l in d.get("links") or []
-                     if l.get("type") == "dashboards" and l.get("asDropdown") is True]
-        if (len(dropdowns) != 1 or dropdowns[0].get("title") != "Dashboards"
-                or "sql-server" not in (dropdowns[0].get("tags") or [])):
-            err(f"{rel(path)}: top navigation needs one Dashboards dropdown listing dashboards tagged sql-server")
-        if "sql-server" not in (d.get("tags") or []):
-            err(f"{rel(path)}: dashboard must carry the sql-server tag so the Dashboards dropdown lists it")
-        nav_titles = [title for title, _ in links]
-        if nav_titles != ["Overview", "Dashboards"]:
-            err(f"{rel(path)}: top navigation should be Overview, Dashboards (got {nav_titles})")
+        alerts = [url or "" for title, url in links
+                  if re.sub(r"[^a-z]", "", (title or "").lower()) == "alerts"]
+        if len(alerts) != 1 or not re.match(r"^https?://.+/alerts$", alerts[0]):
+            err(f"{rel(path)}: top navigation needs one Alerts link to plan-bridge /alerts")
         def check_same_tab(node, where):
             if isinstance(node, dict):
                 if "targetBlank" in node and node["targetBlank"] is not False:
@@ -204,13 +196,9 @@ def check_dashboards(metrics: set[str]) -> None:
             if m and m.group(1) not in dashes:
                 err(f"{rel(path)}: nav link '{title}' points to unknown dashboard {m.group(1)}")
     nav_uids = {re.match(r"^/d/([A-Za-z0-9_-]+)", u).group(1) for _, u in (reference_links or []) if (u or "").startswith("/d/")}
-    dropdown_tags = {tag for _, d in dashes.values() for l in d.get("links") or []
-                     if l.get("type") == "dashboards" and l.get("asDropdown") is True
-                     for tag in l.get("tags") or []}
-    for uid, (_, d) in dashes.items():
-        if uid in nav_uids or dropdown_tags.intersection(d.get("tags") or []):
-            continue
-        err(f"dashboard {uid} is missing from the top navigation bar")
+    for uid in dashes:
+        if uid not in nav_uids:
+            err(f"dashboard {uid} is missing from the top navigation bar")
 
 
 # ------------------------------------------------------------------ alerting
@@ -287,7 +275,7 @@ def check_alerting(metrics: set[str]) -> None:
 def check_deadlock_visibility(metrics: set[str]) -> None:
     if "mssql_live_deadlock_cycles" not in metrics:
         err("collector metric mssql_live_deadlock_cycles is missing")
-    ops = os.path.join(ROOT, "grafana", "dashboards", "locking-deadlocks.json")
+    ops = os.path.join(ROOT, "grafana", "dashboards", "ops-security-deadlocks.json")
     live = os.path.join(ROOT, "grafana", "dashboards", "live-activity-memory-grants.json")
     for path, expect_range in ((ops, True), (live, False)):
         with open(path, encoding="utf-8") as fh:
@@ -360,21 +348,16 @@ def check_failover_tracking(collector_metrics: set[str], bridge_metrics: set[str
         with open(path, encoding="utf-8") as fh:
             d = json.load(fh)
         titles = {p.get("title"): p for p in iter_panels(d.get("panels"))}
-        expected = [("AG Failover Status", "mssql_ag_unacknowledged_failover"),
-                    ("Last AG Failover", "mssql_ag_seconds_since_failover")]
-        if uid == "sql-server-overview":
-            # Overview's estate pulse keeps the Last AG Failover card, titled AG Failovers.
-            expected = [("AG Failovers", "mssql_ag_seconds_since_failover")]
-        for title, metric in expected:
+        for title, metric in (("AG Failover Status", "mssql_ag_unacknowledged_failover"),
+                              ("Last AG Failover", "mssql_ag_seconds_since_failover")):
             p = titles.get(title)
             if p is None:
                 err(f"{rel(path)}: missing '{title}' panel")
                 continue
             if metric not in json.dumps(p.get("targets")) or link not in json.dumps(p):
                 err(f"{rel(path)}: '{title}' should query {metric} and link to {link}")
-        if link not in json.dumps(d.get("panels") or []) and not any(
-                l.get("url") == link for l in d.get("links") or []):
-            err(f"{rel(path)}: no panel or link points to {link}")
+        if not any(l.get("url") == link for l in d.get("links") or []):
+            err(f"{rel(path)}: top navigation is missing the Failovers link")
     with open(os.path.join(ROOT, "README.md"), encoding="utf-8") as fh:
         head = fh.read()[:4000]
     if "no built-in authentication" not in head or "BIND_HOST=127.0.0.1" not in head:

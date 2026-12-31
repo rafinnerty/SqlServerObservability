@@ -164,16 +164,8 @@ def render_host_exporters(inv: dict) -> str:
     return "".join(out)
 
 
-BRIDGE_PATHS = ("/ag-failovers", "/alerts/config", "/alerts", "/live-plan", "/deadlock", "/plan")
-
-
 def dashboard_bridge_base(text: str) -> str | None:
-    """The plan-bridge base URL a dashboard currently links to.
-
-    Looks at the Plan Visualizer nav link when present, otherwise at any
-    plan-bridge link anywhere in the dashboard (panel, field and data links),
-    so the base is still found when the top bar has no plan-bridge links.
-    """
+    """The plan-bridge base URL a dashboard currently links to (from its nav bar)."""
     try:
         doc = json.loads(text)
     except ValueError:
@@ -181,32 +173,6 @@ def dashboard_bridge_base(text: str) -> str | None:
     for link in doc.get("links") or []:
         if link.get("tooltip") == NAV_TOOLTIP and str(link.get("url", "")).endswith("/"):
             return link["url"][:-1]
-
-    urls: list[str] = []
-
-    def walk(node):
-        if isinstance(node, dict):
-            url = node.get("url")
-            if isinstance(url, str):
-                urls.append(url)
-            for value in node.values():
-                walk(value)
-        elif isinstance(node, list):
-            for value in node:
-                walk(value)
-
-    walk(doc.get("panels") or [])
-    walk(doc.get("links") or [])
-    for url in urls:
-        if not url.startswith(("http://", "https://")):
-            continue
-        for suffix in BRIDGE_PATHS:
-            idx = url.find(suffix)
-            if idx > 0 and url[idx + len(suffix):][:1] in ("", "?", "/"):
-                return url[:idx]
-    for url in urls:
-        if url.startswith(("http://", "https://")) and url.endswith("/") and "/d/" not in url:
-            return url[:-1]
     return None
 
 
@@ -244,25 +210,8 @@ OVERVIEW_LINK = {
 }
 
 
-DASHBOARDS_LINK = {
-    "title": "Dashboards",
-    "type": "dashboards",
-    "icon": "apps",
-    "tooltip": "Jump to any SQL Server dashboard",
-    "tags": ["sql-server"],
-    "asDropdown": True,
-    "keepTime": True,
-    "includeVars": True,
-    "targetBlank": False,
-}
-
-
 def ensure_navigation_links(text: str) -> str:
-    """Slim top bar: just Overview and the Dashboards dropdown.
-
-    Alerts, Plan Visualizer, Failovers and Alert Config are reached from the
-    clickable cards on Overview, so any such top-bar links are removed.
-    """
+    """One Alerts link to plan-bridge (Alert Config lives there) and an Overview link."""
     try:
         doc = json.loads(text)
     except ValueError:
@@ -272,11 +221,31 @@ def ensure_navigation_links(text: str) -> str:
     links = doc.get("links")
     if not isinstance(links, list):
         return text
-    overview = next((l for l in links if str(l.get("url") or "") in
-                     ("/d/sql-server-overview", "/d/sql-server-overview/")), None)
-    dropdown = next((l for l in links if l.get("type") == "dashboards"), None)
-    updated = [overview if overview is not None else dict(OVERVIEW_LINK),
-               dropdown if dropdown is not None else dict(DASHBOARDS_LINK)]
+    base = dashboard_bridge_base(text) or "http://localhost:8080"
+    wanted = dict(ALERTS_LINK, url=base + "/alerts")
+
+    def is_alert_nav(l):
+        title = str(l.get("title") or "")
+        url = str(l.get("url") or "")
+        name = re.sub(r"[^a-z]", "", title.lower())
+        return (name in ("alerts", "alertconfig") or url == "/alerting/list"
+                or url in (base + "/alerts", base + "/alerts/config"))
+
+    updated = []
+    inserted = False
+    for l in links:
+        if is_alert_nav(l):
+            if not inserted:
+                updated.append(l if l == wanted else wanted)
+                inserted = True
+        else:
+            updated.append(l)
+    if not inserted:
+        idx = next((i for i, l in enumerate(updated) if l.get("title") == "Plan Visualizer"), len(updated))
+        updated.insert(idx, wanted)
+    if not any(str(l.get("url") or "") in ("/d/sql-server-overview", "/d/sql-server-overview/")
+               for l in updated):
+        updated.insert(0, dict(OVERVIEW_LINK))
     if updated == links:
         return text
 

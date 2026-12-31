@@ -1015,8 +1015,8 @@ def _test_snippet_html() -> str:
 def _nav(target: str) -> str:
     t = quote(target)
     return ("<div class=\"nav muted\"><a href=\"/deadlock?target=" + t + "\">Latest deadlock on "
-            + html.escape(target) + "</a><a href=\"http://localhost:3000/d/sql-server-locking-deadlocks\">"
-            "Locking &amp; Deadlocks dashboard</a><a href=\"/\">Plan Visualizer</a></div>")
+            + html.escape(target) + "</a><a href=\"http://localhost:3000/d/ops-security-deadlocks\">"
+            "Ops, Security &amp; Deadlocks dashboard</a><a href=\"/\">Plan Visualizer</a></div>")
 
 
 def render_no_deadlock(target: str, ts_text: str, events: list[dict], notes: list[str]) -> str:

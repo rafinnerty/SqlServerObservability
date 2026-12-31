@@ -64,11 +64,11 @@ try {
     }
     if ($sid -match '^\d+$') { $shots['10-live-plan.png'] = "http://localhost:8080/live-plan?target=sql1&session_id=$sid" }
     $shots['01-overview.png']         = "$g/d/sql-server-overview?orgId=1&from=now-3h&to=now"
-    $shots['03-query-store.png']      = "$g/d/sql-server-performance?orgId=1&var-ds=mssql-sql1&var-database=StackOverflow2013&from=now-7d&to=now"
+    $shots['03-query-store.png']      = "$g/d/query-store-drilldown?orgId=1&var-ds=mssql-sql1&var-database=StackOverflow2013&from=now-7d&to=now"
     $shots['04-index-statistics.png'] = "$g/d/index-statistics-health?orgId=1&var-ds=mssql-sql1&var-database=StackOverflow2013"
     $shots['05-storage.png']          = "$g/d/storage-capacity-trending?orgId=1&from=now-24h&to=now"
     $shots['06-always-on.png']        = "$g/d/always-on-ag-deep-dive?orgId=1&var-ds=mssql-sql1&from=now-3h&to=now"
-    $shots['07-ops-deadlocks.png']    = "$g/d/sql-server-locking-deadlocks?orgId=1&var-ds=mssql-sql1&from=now-24h&to=now"
+    $shots['07-ops-deadlocks.png']    = "$g/d/ops-security-deadlocks?orgId=1&var-ds=mssql-sql1&from=now-24h&to=now"
     $shots['08-security.png']         = "$g/d/security-drift-watch?orgId=1&var-ds=mssql-sql1&var-database=StackOverflow2013&from=now-24h&to=now"
     $shots['09-alert-rules.png']      = "$g/alerting/list?view=list"
     $shots['11-alert-webhook.png']    = 'http://localhost:8080/alerts'

@@ -1,6 +1,6 @@
 {
   "uid": "live-activity-memory-grants",
-  "title": "SQL Server Live Activity",
+  "title": "SQL Server Live Activity & Memory Grants",
   "description": "sp_WhoIsActive-style live activity: running requests, blocking chains, workspace memory grants and TempDB task space, with one-click live plans in plan_visualizer_v4.html (plan-bridge /live-plan).",
   "tags": [
     "sql-server",
@@ -50,17 +50,136 @@
       "tags": []
     },
     {
-      "title": "Dashboards",
-      "type": "dashboards",
-      "icon": "apps",
-      "tooltip": "Jump to any SQL Server dashboard",
-      "tags": [
-        "sql-server"
-      ],
-      "asDropdown": true,
+      "title": "Live Activity",
+      "type": "link",
+      "url": "/d/live-activity-memory-grants",
+      "icon": "dashboard",
       "keepTime": true,
       "includeVars": true,
-      "targetBlank": false
+      "targetBlank": false,
+      "tooltip": "",
+      "asDropdown": false,
+      "tags": []
+    },
+    {
+      "title": "Query Store",
+      "type": "link",
+      "url": "/d/query-store-drilldown",
+      "icon": "dashboard",
+      "keepTime": true,
+      "includeVars": true,
+      "targetBlank": false,
+      "tooltip": "",
+      "asDropdown": false,
+      "tags": []
+    },
+    {
+      "title": "Index & Stats",
+      "type": "link",
+      "url": "/d/index-statistics-health",
+      "icon": "dashboard",
+      "keepTime": true,
+      "includeVars": true,
+      "targetBlank": false,
+      "tooltip": "",
+      "asDropdown": false,
+      "tags": []
+    },
+    {
+      "title": "DBs & Storage",
+      "type": "link",
+      "url": "/d/storage-capacity-trending",
+      "icon": "dashboard",
+      "keepTime": true,
+      "includeVars": true,
+      "targetBlank": false,
+      "tooltip": "",
+      "asDropdown": false,
+      "tags": []
+    },
+    {
+      "title": "Always On",
+      "type": "link",
+      "url": "/d/always-on-ag-deep-dive",
+      "icon": "dashboard",
+      "keepTime": true,
+      "includeVars": true,
+      "targetBlank": false,
+      "tooltip": "",
+      "asDropdown": false,
+      "tags": []
+    },
+    {
+      "title": "Ops & Deadlocks",
+      "type": "link",
+      "url": "/d/ops-security-deadlocks",
+      "icon": "dashboard",
+      "keepTime": true,
+      "includeVars": true,
+      "targetBlank": false,
+      "tooltip": "",
+      "asDropdown": false,
+      "tags": []
+    },
+    {
+      "title": "Security",
+      "type": "link",
+      "url": "/d/security-drift-watch",
+      "icon": "dashboard",
+      "keepTime": true,
+      "includeVars": true,
+      "targetBlank": false,
+      "tooltip": "",
+      "asDropdown": false,
+      "tags": []
+    },
+    {
+      "title": "Host OS",
+      "type": "link",
+      "url": "/d/host-os-metrics",
+      "icon": "dashboard",
+      "keepTime": true,
+      "includeVars": true,
+      "targetBlank": false,
+      "tooltip": "",
+      "asDropdown": false,
+      "tags": []
+    },
+    {
+      "title": "Alerts",
+      "type": "link",
+      "url": "http://localhost:8080/alerts",
+      "icon": "bolt",
+      "keepTime": false,
+      "includeVars": false,
+      "targetBlank": false,
+      "tooltip": "plan-bridge: active and recent alerts; Alert Config is available from this page",
+      "asDropdown": false,
+      "tags": []
+    },
+    {
+      "title": "Plan Visualizer",
+      "type": "link",
+      "url": "http://localhost:8080/",
+      "icon": "external link",
+      "keepTime": false,
+      "includeVars": false,
+      "targetBlank": false,
+      "tooltip": "plan-bridge: plan_visualizer_v4.html",
+      "asDropdown": false,
+      "tags": []
+    },
+    {
+      "title": "Failovers",
+      "type": "link",
+      "url": "http://localhost:8080/ag-failovers",
+      "icon": "external link",
+      "keepTime": false,
+      "includeVars": false,
+      "targetBlank": false,
+      "tooltip": "plan-bridge: Always On failover tracker (acknowledge failovers here)",
+      "asDropdown": false,
+      "tags": []
     }
   ],
   "annotations": {
