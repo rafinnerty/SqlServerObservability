@@ -35,6 +35,7 @@ and drag-and-drop use).
 from __future__ import annotations
 
 import html
+import ipaddress
 import json
 import logging
 import os
@@ -157,6 +158,77 @@ def public_html(body: str) -> str:
         for attr in ('href="/', 'action="/', 'src="/'):
             body = body.replace(attr, attr[:-1] + ROOT_PATH + "/")
     return body
+
+
+def grafana_browser_url(host_header: str | None = None) -> str:
+    """Browser-facing Grafana base URL: explicit public URL, else request host + GRAFANA_PORT."""
+    explicit = _clean_url(os.environ.get("GRAFANA_PUBLIC_URL", ""))
+    if explicit:
+        return explicit
+    if GRAFANA_PUBLIC_URL and GRAFANA_PUBLIC_URL != LAB_GRAFANA_URL:
+        return GRAFANA_PUBLIC_URL
+    host = "127.0.0.1"
+    header = (host_header or "").strip()
+    if header:
+        try:
+            parsed = urlsplit("//" + header)
+            hostname = parsed.hostname or ""
+            parsed.port  # reject invalid ports
+            if (not parsed.username and not parsed.password and not parsed.path
+                    and not parsed.query and not parsed.fragment and "@" not in header):
+                if ":" in hostname:
+                    host = "[" + str(ipaddress.IPv6Address(hostname)) + "]"
+                elif re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?", hostname):
+                    host = hostname
+        except ValueError:
+            host = "127.0.0.1"
+    port = 3000
+    configured = os.environ.get("GRAFANA_PORT", "").strip()
+    if configured.isascii() and configured.isdigit() and 1 <= int(configured) <= 65535:
+        port = int(configured)
+    return f"http://{host}:{port}"
+
+
+def add_navigation(body: str, path: str, host_header: str | None = None) -> str:
+    """Add the shared navigation bar to every HTML response, including the plan visualizer."""
+    if 'id="bridge-main-nav"' in body:
+        return body
+    grafana = grafana_browser_url(host_header)
+    # Keep the pages' other Grafana links consistent with a custom published Grafana port.
+    if (not os.environ.get("GRAFANA_PUBLIC_URL", "").strip()
+            and (GRAFANA_PUBLIC_URL or LAB_GRAFANA_URL) == LAB_GRAFANA_URL):
+        body = body.replace('href="' + LAB_GRAFANA_URL + "/",
+                            'href="' + html.escape(grafana, quote=True) + "/")
+
+    def link(url: str, label: str, primary: bool = False) -> str:
+        bg = "#1f6feb" if primary else "#21262d"
+        border = "#388bfd" if primary else "#484f58"
+        color = "#ffffff" if primary else "#e6edf3"
+        return (f'<a href="{html.escape(url, quote=True)}" style="display:inline-block;background:{bg};'
+                f'color:{color};border:1px solid {border};border-radius:6px;padding:6px 14px;'
+                f'font-weight:600;text-decoration:none;line-height:1.3;white-space:nowrap">{label}</a>')
+
+    links = [link(grafana + "/d/sql-server-overview", "&#8592; Overview", True)]
+    path = path.rstrip("/") or "/"
+    if path == "/alerts":
+        links.append(link(public_path("/alerts/config"), "&#9881; Alert Config", True))
+    elif path == "/alerts/config":
+        links.append(link(public_path("/alerts"), "&#8592; Alerts"))
+    if path == "/alerts":
+        links.append(link(grafana + "/alerting/list", "Grafana alert rules"))
+    nav = ('<nav id="bridge-main-nav" aria-label="Main navigation" style="box-sizing:border-box;'
+           'display:flex;align-items:center;gap:10px;flex-wrap:wrap;flex:0 0 auto;width:100%;'
+           'padding:8px 16px;margin:0;background:#161b22;border-bottom:1px solid #30363d;'
+           'font:14px/1.3 -apple-system,Segoe UI,Roboto,sans-serif;position:relative;z-index:100">'
+           + "".join(links) + "</nav>")
+    # Error pages centre their card with flexbox; put the bar inside that card.
+    error = '<body><div class="card">'
+    if body.find(error) != -1 and "<h1>" in body and "plan-bridge &middot;" in body:
+        return body.replace(error, error + nav, 1)
+    m = re.search(r"<body(?:\s[^>]*)?>", body, re.IGNORECASE)
+    if not m:
+        return nav + body
+    return body[:m.end()] + nav + body[m.end():]
 
 
 def public_path(path: str) -> str:
@@ -1334,8 +1406,7 @@ ALERTS_TABLE_HEAD = ("<table><thead><tr><th>Received</th><th>Status</th><th>Aler
 def render_alerts_page(show_all: bool = False) -> str:
     """Default: only the alert instances that are firing now (the same set counted by
     mssql_active_alerts). show_all=True (/alerts?all=1): the full notification history."""
-    nav = ("<p><a href=\"http://localhost:3000/alerting/list\">Grafana alert rules</a> &middot; "
-           "<a href=\"/alerts/config\">Alert Config</a> &middot; <a href=\"/\">Plan Visualizer</a></p>")
+    nav = "<p><a href=\"/\">Plan Visualizer</a></p>"
     if show_all:
         with ALERT_LOCK:
             items = list(ALERT_LOG)
@@ -2016,7 +2087,6 @@ def render_ag_failovers_page(state: dict, now: datetime, cache: dict, flash: str
     flash_html = f"<div class=\"flash\">{e(flash)}</div>" if flash else ""
     body = ("<header><h1>Always On Failover Tracker</h1><div class=\"nav muted\">"
             "<a href=\"http://localhost:3000/d/always-on-ag-deep-dive\">Always On dashboard</a>"
-            "<a href=\"http://localhost:3000/d/sql-server-overview\">Overview</a>"
             "<a href=\"/metrics\">/metrics</a><a href=\"/alerts\">Alert notifications</a><a href=\"/\">Plan Visualizer</a>"
             "</div></header>" + flash_html
             + "<div class=\"cards\">" + "".join(cards) + "</div>"
@@ -2251,7 +2321,7 @@ def render_alert_config_page() -> str:
 """
     body = ("<header><h1>Alert Config</h1><div class=\"nav muted\">"
             "<a href=\"http://localhost:3000/alerting/list\">Grafana alert rules</a>"
-            "<a href=\"/alerts\">Alert notifications</a><a href=\"/ag-failovers\">Failovers</a>"
+            "<a href=\"/ag-failovers\">Failovers</a>"
             "<a href=\"/\">Plan Visualizer</a></div></header>"
             "<div id=\"ac-banner\" class=\"flash\" style=\"display:none\"></div>" + flash
             + "<p class=\"muted\">Choose which alert rules Grafana evaluates and tune their threshold, pending period "
@@ -2467,6 +2537,10 @@ class Handler(BaseHTTPRequestHandler):
                   extra_headers: dict | None = None):
         if content_type.startswith("text/html"):
             body = public_html(body)
+            if not download_name:
+                headers = getattr(self, "headers", None)
+                body = add_navigation(body, urlsplit(self.path).path,
+                                      headers.get("Host") if headers is not None else None)
         data = body.encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", content_type)

@@ -23,6 +23,7 @@ import argparse
 import glob
 import json
 import os
+import re
 import sys
 from urllib.parse import quote
 
@@ -182,36 +183,98 @@ def render_dashboard(text: str, bridge_url: str) -> str:
     return text.replace(json.dumps(old + "/")[1:-1], json.dumps(bridge_url + "/")[1:-1])
 
 
-ALERT_CONFIG_LINK = {
-    "title": "Alert Config",
+ALERTS_LINK = {
+    "title": "Alerts",
     "type": "link",
-    "url": "/alerts/config",
-    "icon": "external link",
+    "url": "/alerts",
+    "icon": "bolt",
     "keepTime": False,
     "includeVars": False,
     "targetBlank": True,
-    "tooltip": "plan-bridge: choose which alert rules are enabled and tune their thresholds",
+    "tooltip": "plan-bridge: active and recent alerts; Alert Config is available from this page",
+    "asDropdown": False,
+    "tags": [],
+}
+
+OVERVIEW_LINK = {
+    "title": "Overview",
+    "type": "link",
+    "url": "/d/sql-server-overview",
+    "icon": "dashboard",
+    "keepTime": True,
+    "includeVars": True,
+    "targetBlank": False,
+    "tooltip": "",
     "asDropdown": False,
     "tags": [],
 }
 
 
-def ensure_alert_config_link(text: str) -> str:
-    """Add the Alert Config nav link after Failovers when a dashboard does not have it yet."""
+def ensure_navigation_links(text: str) -> str:
+    """One Alerts link to plan-bridge (Alert Config lives there) and an Overview link."""
     try:
         doc = json.loads(text)
     except ValueError:
         return text
+    if not isinstance(doc, dict):
+        return text
     links = doc.get("links")
-    if not isinstance(links, list) or any(l.get("title") == "Alert Config" for l in links):
+    if not isinstance(links, list):
         return text
     base = dashboard_bridge_base(text) or "http://localhost:8080"
-    link = dict(ALERT_CONFIG_LINK, url=base + "/alerts/config")
-    idx = next((i for i, l in enumerate(links) if l.get("title") == "Failovers"), len(links) - 1)
-    links.insert(idx + 1, link)
-    newline = "\n" if text.endswith("\n") else ""
-    indent = 2 if '\n  "' in text[:200] else None
-    return json.dumps(doc, indent=indent, ensure_ascii=False) + newline
+    wanted = dict(ALERTS_LINK, url=base + "/alerts")
+
+    def is_alert_nav(l):
+        title = str(l.get("title") or "")
+        url = str(l.get("url") or "")
+        name = re.sub(r"[^a-z]", "", title.lower())
+        return (name in ("alerts", "alertconfig") or url == "/alerting/list"
+                or url in (base + "/alerts", base + "/alerts/config"))
+
+    updated = []
+    inserted = False
+    for l in links:
+        if is_alert_nav(l):
+            if not inserted:
+                updated.append(l if l == wanted else wanted)
+                inserted = True
+        else:
+            updated.append(l)
+    if not inserted:
+        idx = next((i for i, l in enumerate(updated) if l.get("title") == "Plan Visualizer"), len(updated))
+        updated.insert(idx, wanted)
+    if not any(str(l.get("url") or "") in ("/d/sql-server-overview", "/d/sql-server-overview/")
+               for l in updated):
+        updated.insert(0, dict(OVERVIEW_LINK))
+    if updated == links:
+        return text
+
+    # Replace only the top-level links array, preserving every other part of the file.
+    dec = json.JSONDecoder()
+    pos = 0
+    while pos < len(text) and text[pos].isspace():
+        pos += 1
+    pos += 1
+    while pos < len(text):
+        while pos < len(text) and text[pos] in " \t\r\n,":
+            pos += 1
+        if pos >= len(text) or text[pos] == "}":
+            break
+        key, pos = dec.raw_decode(text, pos)
+        while text[pos].isspace():
+            pos += 1
+        pos += 1  # colon
+        while text[pos].isspace():
+            pos += 1
+        _, end = dec.raw_decode(text, pos)
+        if key == "links":
+            indented = '\n  "' in text[:200]
+            value = json.dumps(updated, indent=2 if indented else None, ensure_ascii=False)
+            if indented:
+                value = value.replace("\n", "\n  ")
+            return text[:pos] + value + text[end:]
+        pos = end
+    return text
 
 
 def outputs(inv: dict) -> dict[str, str]:
@@ -224,7 +287,7 @@ def outputs(inv: dict) -> dict[str, str]:
         with open(path, encoding="utf-8") as fh:
             current = fh.read().replace("\r\n", "\n")
         files[os.path.relpath(path, ROOT).replace(os.sep, "/")] = render_dashboard(
-            ensure_alert_config_link(current), inv["public_urls"]["plan_bridge"])
+            ensure_navigation_links(current), inv["public_urls"]["plan_bridge"])
     alerts_path = os.path.join(ROOT, alerts_config.ALERTS_FILE_NAME)
     files[alerts_config.RULES_FILE_REL] = alerts_config.render_alert_rules_yml(
         alerts_config.load_alerts_config(alerts_path))

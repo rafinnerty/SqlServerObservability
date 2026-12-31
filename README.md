@@ -34,7 +34,7 @@ Every dashboard has the same top tab bar: **Overview · Live Activity · Query S
 | **Ops & Deadlocks** | Agent job failures, backup freshness, deadlocks (with the Deadlock Analyzer), live blocking cycles before a victim is killed, failed logins and critical errors from Extended Events, memory clerks, config drift, suspect pages | [07-ops-deadlocks](docs/screenshots/07-ops-deadlocks.png) |
 | **Security** | `sysadmin` / `securityadmin` membership plus a trend line (drift), SQL logins with `CHECK_POLICY` / `CHECK_EXPIRATION` OFF, orphaned users, and failed-login spikes per 5 minutes | [08-security](docs/screenshots/08-security.png) |
 | **Host OS** | CPU, physical memory, disk free %, disk latency / busy / queue, network and uptime for each SQL Server host, from **windows_exporter** (Windows) or **node_exporter** (Linux). Shows how to enable it until a host exporter is configured in `targets.yml` ([Host OS metrics](docs/PRODUCTION.md#host-os-metrics)) | |
-| **Alerts** | The provisioned Grafana alert rules | [09-alert-rules](docs/screenshots/09-alert-rules.png) |
+| **Alerts** | Active and recent alerts on plan-bridge, with **Alert Config** and a link to the provisioned Grafana alert rules | [09-alert-rules](docs/screenshots/09-alert-rules.png) |
 | **Plan Visualizer** | plan-bridge on port 8080: plan_visualizer_v4.html, with a plan pre-loaded when opened from a dashboard | [10-live-plan](docs/screenshots/10-live-plan.png) |
 | **Failovers** | plan-bridge's [Always On failover tracker](#always-on-failover-tracking) at `/ag-failovers`: current primary, whether a failover happened and how long ago, the **Acknowledge Failover** form, and the full failover and acknowledgement history | |
 
@@ -214,7 +214,7 @@ Provisioned rules are read-only in the UI. To change a threshold, edit `alert-ru
 
 Which alert rules are active, and their thresholds, pending periods and severities, live in [`alerts.yml`](alerts.yml) next to `targets.yml`. `tools/render_targets.py` renders `grafana/provisioning/alerting/alert-rules.yml` from it, and only **enabled** rules are written there.
 
-The easiest way to change them is the **Alert Config** tab, [http://localhost:8080/alerts/config](http://localhost:8080/alerts/config). Tick the rules you want, adjust **threshold**, **for** and **severity**, then click **Save & Reload Grafana Alerts**. plan-bridge writes `alerts.yml`, regenerates `alert-rules.yml` and calls Grafana's alerting provisioning reload, and the banner reports the reload result. You can also edit `alerts.yml` by hand and run `python tools/render_targets.py`.
+The easiest way to change them is the **Alert Config** button on the **Alerts** page, [http://localhost:8080/alerts/config](http://localhost:8080/alerts/config). Tick the rules you want, adjust **threshold**, **for** and **severity**, then click **Save & Reload Grafana Alerts**. plan-bridge writes `alerts.yml`, regenerates `alert-rules.yml` and calls Grafana's alerting provisioning reload, and the banner reports the reload result. You can also edit `alerts.yml` by hand and run `python tools/render_targets.py`.
 
 The catalogue has 31 rules:
 

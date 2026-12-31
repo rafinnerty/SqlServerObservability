@@ -1104,3 +1104,208 @@ class AlertsPageFiringOnlyTests(unittest.TestCase):
         self.assertEqual(body.count("LaterResolved summary"), 2)
         self.assertIn("resolved", body)
         self.assertIn('href="/alerts"', body)
+
+
+# ---------------------------------------------------------------------------
+# Shared navigation on every plan-bridge page and Grafana dashboard
+class NavigationTests(FailoverTestBase):
+    @classmethod
+    def setUpClass(cls):
+        cls.server = app.ThreadingHTTPServer(("127.0.0.1", 0), app.Handler)
+        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+
+    def setUp(self):
+        from contextlib import ExitStack
+        from unittest import mock
+        super().setUp()
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        self.mock = mock
+
+        def patch(name, *args, **kwargs):
+            return stack.enter_context(mock.patch.object(app, name, *args, **kwargs))
+
+        stack.enter_context(EnvPatch(
+            GRAFANA_PUBLIC_URL=None, GRAFANA_PORT=None,
+            ALERTS_CONFIG_FILE=os.path.join(REPO_ROOT, "alerts.yml")))
+        patch("GRAFANA_PUBLIC_URL", app.LAB_GRAFANA_URL)
+        patch("PLAN_BRIDGE_BASE_URL", app.LAB_BRIDGE_URL)
+        patch("ROOT_PATH", "")
+        patch("active_alert_instances", return_value=[])
+        self.failover_fetch = patch("fetch_ag_observations", side_effect=self.fake_fetch({}, "SQL1"))
+        patch("fetch_plan", return_value={
+            "target": "sql1", "database": "master", "plan_id": 7, "query_id": 3,
+            "plan_xml": SAMPLE_PLAN, "query_text": "SELECT 1", "is_forced_plan": False})
+        patch("fetch_live_plan", return_value={
+            "target": "sql1", "session_id": 57, "plan_handle": "0x01", "database": "master",
+            "login": "u", "mode": "live in-flight plan", "plan_xml": SAMPLE_PLAN, "query_text": "SELECT 1"})
+        self.deadlock = {"ts": app.parse_event_timestamp("2026-12-29T16:57:05Z"),
+                         "xml": app._deadlock_xml_from_event(RING_EVENT)}
+        self.fetch_deadlocks = patch("fetch_deadlocks", return_value=([self.deadlock], []))
+
+    def get(self, path, host="127.0.0.1:8080"):
+        import http.client
+        conn = http.client.HTTPConnection("127.0.0.1", self.server.server_address[1], timeout=10)
+        try:
+            conn.request("GET", path, headers={"Host": host})
+            resp = conn.getresponse()
+            return resp.status, resp.read().decode("utf-8")
+        finally:
+            conn.close()
+
+    def nav(self, body):
+        from html.parser import HTMLParser
+
+        class Parser(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.inside = False
+                self.count = 0
+                self.href = None
+                self.label = ""
+                self.links = []
+
+            def handle_starttag(self, tag, attrs):
+                attrs = dict(attrs)
+                if tag == "nav" and attrs.get("id") == "bridge-main-nav":
+                    self.inside = True
+                    self.count += 1
+                elif self.inside and tag == "a":
+                    self.href = attrs.get("href")
+                    self.label = ""
+
+            def handle_data(self, data):
+                if self.inside and self.href is not None:
+                    self.label += data
+
+            def handle_endtag(self, tag):
+                if tag == "a" and self.inside and self.href is not None:
+                    self.links.append((self.label.strip(), self.href))
+                    self.href = None
+                elif tag == "nav" and self.inside:
+                    self.inside = False
+
+        p = Parser()
+        p.feed(body)
+        self.assertEqual(p.count, 1)
+        return p.links
+
+    def assert_nav(self, links, label, url):
+        self.assertTrue(any(label in text and href == url for text, href in links),
+                        f"missing {label!r} -> {url!r} in {links!r}")
+
+    def test_every_html_page_has_overview(self):
+        target = sorted(app.TARGETS)[0]
+        paths = ["/", f"/plan?target={target}&db=master&plan_id=7",
+                 f"/live-plan?target={target}&session_id=57", f"/deadlock?target={target}",
+                 "/alerts", "/alerts?all=1", "/alerts/config", "/ag-failovers"]
+        for path in paths:
+            with self.subTest(path=path):
+                status, body = self.get(path)
+                self.assertEqual(status, 200, body[:300])
+                self.assert_nav(self.nav(body), "Overview", "http://127.0.0.1:3000/d/sql-server-overview")
+
+    def test_error_pages_have_overview(self):
+        target = sorted(app.TARGETS)[0]
+        self.fetch_deadlocks.return_value = ([], [])
+        for path, expected in [("/no-such-page", 404), ("/plan", 400), (f"/deadlock?target={target}", 404)]:
+            with self.subTest(path=path):
+                status, body = self.get(path)
+                self.assertEqual(status, expected)
+                self.assert_nav(self.nav(body), "Overview", "http://127.0.0.1:3000/d/sql-server-overview")
+
+    def test_alerts_and_alert_config_link_to_each_other(self):
+        for path in ("/alerts", "/alerts?all=1"):
+            status, body = self.get(path)
+            self.assertEqual(status, 200)
+            links = self.nav(body)
+            self.assert_nav(links, "Alert Config", "/alerts/config")
+            self.assert_nav(links, "Grafana alert rules", "http://127.0.0.1:3000/alerting/list")
+        status, body = self.get("/alerts/config")
+        self.assertEqual(status, 200)
+        self.assertTrue(any(text.endswith("Alerts") and href == "/alerts" for text, href in self.nav(body)))
+
+    def test_overview_respects_host_port_and_public_url(self):
+        with EnvPatch(GRAFANA_PORT="3001"):
+            _, body = self.get("/alerts", host="win11.example:8181")
+            self.assert_nav(self.nav(body), "Overview", "http://win11.example:3001/d/sql-server-overview")
+            _, body = self.get("/alerts", host="[::1]:8080")
+            self.assert_nav(self.nav(body), "Overview", "http://[::1]:3001/d/sql-server-overview")
+        self.assertEqual(app.grafana_browser_url(None), "http://127.0.0.1:3000")
+        self.assertEqual(app.grafana_browser_url('bad"><script>:8080'), "http://127.0.0.1:3000")
+
+        with self.mock.patch.object(app, "GRAFANA_PUBLIC_URL", "https://sqlmon.example.com"), \
+             self.mock.patch.object(app, "PLAN_BRIDGE_BASE_URL", "https://sqlmon.example.com/bridge"), \
+             self.mock.patch.object(app, "ROOT_PATH", "/bridge"):
+            _, body = self.get("/alerts")
+            links = self.nav(body)
+            self.assert_nav(links, "Overview", "https://sqlmon.example.com/d/sql-server-overview")
+            self.assert_nav(links, "Alert Config", "/bridge/alerts/config")
+            _, body = self.get("/alerts/config")
+            self.assert_nav(self.nav(body), "Alerts", "/bridge/alerts")
+
+        with EnvPatch(GRAFANA_PUBLIC_URL="https://override.example.com/grafana/", GRAFANA_PORT="3001"):
+            _, body = self.get("/")
+            self.assert_nav(self.nav(body), "Overview",
+                            "https://override.example.com/grafana/d/sql-server-overview")
+
+    def test_non_html_responses_are_not_changed(self):
+        status, body = self.get("/health")
+        self.assertEqual(status, 200)
+        json.loads(body)
+        target = sorted(app.TARGETS)[0]
+        status, body = self.get(f"/deadlock/download?target={target}")
+        self.assertEqual(status, 200)
+        self.assertNotIn("bridge-main-nav", body)
+
+    def test_dashboard_navigation(self):
+        import glob
+        rt = load_render_targets()
+        inv = targets_config.load_inventory(os.path.join(REPO_ROOT, "targets.yml"))
+        base = inv["public_urls"]["plan_bridge"]
+        paths = sorted(glob.glob(os.path.join(REPO_ROOT, "grafana", "dashboards", "*.json")))
+        self.assertTrue(paths)
+        for path in paths:
+            with self.subTest(dashboard=os.path.basename(path)):
+                with open(path, encoding="utf-8") as fh:
+                    doc = json.load(fh)
+                links = doc["links"]
+                pairs = [(l.get("title"), l.get("url")) for l in links]
+                self.assertIn(("Overview", "/d/sql-server-overview"), pairs)
+                alerts = [u for t, u in pairs if "alerts" in (t or "").lower()]
+                self.assertEqual(alerts, [rt.dashboard_bridge_base(json.dumps(doc)) + "/alerts"])
+                self.assertEqual(alerts, [base + "/alerts"])
+                for title, url in pairs:
+                    self.assertNotIn("alert config", (title or "").lower())
+                    self.assertFalse((url or "").rstrip("/").endswith("/alerts/config"))
+
+    def test_render_migrates_old_dashboard_navigation(self):
+        rt = load_render_targets()
+        with open(os.path.join(REPO_ROOT, "grafana", "dashboards", "storage-capacity-trending.json"),
+                  encoding="utf-8") as fh:
+            original = fh.read().replace("\r\n", "\n")
+        doc = json.loads(original)
+        base = rt.dashboard_bridge_base(original)
+        old = []
+        for l in doc["links"]:
+            if l["title"] == "Alerts":
+                old.append(dict(l, url="/alerting/list", targetBlank=False))
+            elif l["title"] != "Overview":
+                old.append(l)
+        old.append(dict(rt.ALERTS_LINK, title="Alert Config", url=base + "/alerts/config"))
+        legacy = json.loads(original)
+        legacy["links"] = old
+        migrated = rt.ensure_navigation_links(json.dumps(legacy, indent=2, ensure_ascii=False) + "\n")
+        self.assertEqual(json.loads(migrated), doc)
+        self.assertEqual(rt.ensure_navigation_links(migrated), migrated)
+        self.assertEqual(rt.ensure_navigation_links(original), original)
+
+        custom = rt.render_dashboard(migrated, "https://sqlmon.example.com/bridge")
+        self.assertIn("https://sqlmon.example.com/bridge/alerts",
+                      [l["url"] for l in json.loads(custom)["links"]])
+        self.assertEqual(rt.ensure_navigation_links(custom), custom)

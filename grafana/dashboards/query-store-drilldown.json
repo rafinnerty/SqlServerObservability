@@ -128,12 +128,12 @@
     {
       "title": "Alerts",
       "type": "link",
-      "url": "/alerting/list",
+      "url": "http://localhost:8080/alerts",
       "icon": "bolt",
       "keepTime": false,
       "includeVars": false,
-      "targetBlank": false,
-      "tooltip": "Provisioned Grafana alert rules",
+      "targetBlank": true,
+      "tooltip": "plan-bridge: active and recent alerts; Alert Config is available from this page",
       "asDropdown": false,
       "tags": []
     },
@@ -158,18 +158,6 @@
       "includeVars": false,
       "targetBlank": true,
       "tooltip": "plan-bridge: Always On failover tracker (acknowledge failovers here)",
-      "asDropdown": false,
-      "tags": []
-    },
-    {
-      "title": "Alert Config",
-      "type": "link",
-      "url": "http://localhost:8080/alerts/config",
-      "icon": "external link",
-      "keepTime": false,
-      "includeVars": false,
-      "targetBlank": true,
-      "tooltip": "plan-bridge: choose which alert rules are enabled and tune their thresholds",
       "asDropdown": false,
       "tags": []
     }

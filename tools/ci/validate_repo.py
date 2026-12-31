@@ -166,6 +166,15 @@ def check_dashboards(metrics: set[str]) -> None:
             reference_links = links
         elif links != reference_links:
             err(f"{rel(path)}: top navigation links differ from the other dashboards")
+        if ("Overview", "/d/sql-server-overview") not in links:
+            err(f"{rel(path)}: top navigation is missing the Overview link")
+        alerts = [url or "" for title, url in links
+                  if re.sub(r"[^a-z]", "", (title or "").lower()) == "alerts"]
+        if len(alerts) != 1 or not re.match(r"^https?://.+/alerts$", alerts[0]):
+            err(f"{rel(path)}: top navigation needs one Alerts link to plan-bridge /alerts")
+        if any("/alerts/config" in (url or "") or
+               re.sub(r"[^a-z]", "", (title or "").lower()) == "alertconfig" for title, url in links):
+            err(f"{rel(path)}: Alert Config belongs on the Alerts page, not in the top navigation")
         for title, url in links:
             m = re.match(r"^/d/([A-Za-z0-9_-]+)", url or "")
             if m and m.group(1) not in dashes:
