@@ -309,7 +309,7 @@ metrics:
   # job-outcome duration in sysjobhistory (run_duration is HHMMSS).
   - metric_name: mssql_agent_long_running_jobs_count
     type: gauge
-    help: 'Running SQL Agent jobs that have exceeded their allowed duration versus their average successful run.'
+    help: 'Running SQL Agent jobs that have exceeded their allowed duration versus their average successful run, or > 60 min with no prior successful run.'
     values: [job_count]
     query: |
       WITH avg_duration AS (
@@ -332,7 +332,8 @@ metrics:
       )
       SELECT COUNT(*) AS job_count
       FROM running AS r
-      INNER JOIN avg_duration AS d ON d.job_id = r.job_id
+      LEFT JOIN avg_duration AS d ON d.job_id = r.job_id
       WHERE (d.avg_minutes <= 0.5 AND r.running_minutes > 5)
          OR (d.avg_minutes > 0.5 AND d.avg_minutes <= 5 AND r.running_minutes > 15)
          OR (d.avg_minutes > 5 AND r.running_minutes > d.avg_minutes * 1.5)
+         OR (d.avg_minutes IS NULL AND r.running_minutes > 60)
