@@ -52,7 +52,10 @@ jobs:
           prod = yaml.load(open("docker-compose.prod.yml"), Loader=Loader)["services"]
           print("sql_exporter=" + base["sql_exporter"]["image"])
           print("prometheus=" + base["prometheus"]["image"])
-          print("grafana=" + base["grafana"]["image"])
+          with open("grafana/Dockerfile", encoding="utf-8") as fh:
+              grafana_base = next(line.split()[1] for line in fh if line.startswith("FROM "))
+          print("grafana=" + grafana_base)
+          print("grafana_custom=" + base["grafana"]["image"])
           print("caddy=" + prod["caddy"]["image"])
           EOF
 
@@ -116,6 +119,9 @@ jobs:
             -e BRIDGE_BASIC_AUTH_USER=dba -e BRIDGE_BASIC_AUTH_HASH="$hash" \
             "${{ steps.images.outputs.caddy }}" \
             caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+
+      - name: Build Grafana with navigation styling
+        run: docker build --quiet -t "${{ steps.images.outputs.grafana_custom }}" grafana
 
       - name: Dashboards, navigation, alerting, collectors, hardening and image pinning
         run: python tools/ci/validate_repo.py

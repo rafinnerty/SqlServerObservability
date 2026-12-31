@@ -1219,6 +1219,17 @@ class NavigationTests(FailoverTestBase):
                 self.assertEqual(status, expected)
                 self.assert_nav(self.nav(body), "Overview", "http://127.0.0.1:3000/d/sql-server-overview")
 
+    def test_overview_has_subtle_blue_surround(self):
+        for path in ("/", "/alerts", "/alerts/config", "/ag-failovers"):
+            with self.subTest(path=path):
+                status, body = self.get(path)
+                self.assertEqual(status, 200)
+                nav = body[body.index('<nav id="bridge-main-nav"'):]
+                overview = nav[:nav.index("</a>")]
+                self.assertIn("background:rgba(56,139,253,0.12);", overview)
+                self.assertIn("border:1px solid rgba(56,139,253,0.7);", overview)
+                self.assertNotIn("background:#1f6feb", overview)
+
     def test_alerts_and_alert_config_link_to_each_other(self):
         for path in ("/alerts", "/alerts?all=1"):
             status, body = self.get(path)

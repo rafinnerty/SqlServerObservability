@@ -90,7 +90,9 @@ services:
 
   grafana:
     <<: *hardening
-    image: grafana/grafana-oss:13.0.2
+    # Based on the pinned grafana/grafana-oss image; see grafana/Dockerfile.
+    build: ./grafana
+    image: sql-observability-grafana:13.0.2
     container_name: grafana
     env_file:
       - .env

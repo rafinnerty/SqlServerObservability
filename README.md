@@ -73,7 +73,7 @@ Every dashboard has the same top tab bar: **Overview · Live Activity · Query S
 | --- | --- | --- | --- |
 | sql_exporter | `burningalchemist/sql_exporter:0.25.1` | 9399 | Runs the DMV queries against sql1 and sql2 and exposes Prometheus metrics |
 | Prometheus | `prom/prometheus:v3.17.0` | 9090 | Scrapes sql_exporter and plan-bridge every 15 s (and host exporters every 30 s); keeps 30 days, capped at 10 GB |
-| Grafana | `grafana/grafana-oss:13.0.2` | 3000 | Dashboards, datasources and alerting, all provisioned from files |
+| Grafana | built from `grafana/` (`grafana/grafana-oss:13.0.2` + navigation styling) | 3000 | Dashboards, datasources and alerting, all provisioned from files |
 | Caddy (production overlay only) | `caddy:2.11.9-alpine` | 443 / 80 | HTTPS + authentication in front of Grafana and plan-bridge ([docs/PRODUCTION.md](docs/PRODUCTION.md)) |
 | plan-bridge | built from `plan-bridge/` (`python:3.12.16-slim` + pymssql 2.6.0) | 8080 | Plan Visualizer, Query Store and live plans, Deadlock Analyzer, alert webhook receiver, Always On failover tracker. **No built-in login**: local-only by default |
 
@@ -102,6 +102,7 @@ grafana/provisioning/datasources/      Prometheus + one "SQL Server - <name>" pe
 grafana/provisioning/dashboards/
 grafana/provisioning/alerting/         alert-rules.yml, contact-points.yml, notification-policies.yml,
                                        contact-points.prod.yml.example (Slack, Teams, PagerDuty, e-mail)
+grafana/Dockerfile                     builds Grafana from the pinned official image, adding overview-nav.css
 grafana/docker-entrypoint.sh           production: exports *_FILE Docker secrets for provisioning
 grafana/dashboards/                    9 dashboards (JSON), including host-os-metrics.json
 plan-bridge/app.py                     /plan, /live-plan, /deadlock, /alerts, /ag-failovers, /metrics

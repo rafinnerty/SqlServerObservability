@@ -1,0 +1,10 @@
+[data-testid="data-testid Dashboard link container"] > a[href*="/d/sql-server-overview"] {
+  border: 1px solid rgba(56, 139, 253, 0.7) !important;
+  box-shadow: 0 0 0 1px rgba(56, 139, 253, 0.18) !important;
+  background: rgba(56, 139, 253, 0.10) !important;
+}
+
+[data-testid="data-testid Dashboard link container"] > a[href*="/d/sql-server-overview"]:focus-visible {
+  outline: 2px solid #79b8ff !important;
+  outline-offset: 2px !important;
+}

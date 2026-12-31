@@ -200,15 +200,21 @@ def add_navigation(body: str, path: str, host_header: str | None = None) -> str:
         body = body.replace('href="' + LAB_GRAFANA_URL + "/",
                             'href="' + html.escape(grafana, quote=True) + "/")
 
-    def link(url: str, label: str, primary: bool = False) -> str:
+    def link(url: str, label: str, primary: bool = False, overview: bool = False) -> str:
         bg = "#1f6feb" if primary else "#21262d"
         border = "#388bfd" if primary else "#484f58"
         color = "#ffffff" if primary else "#e6edf3"
+        shadow = ""
+        if overview:
+            bg = "rgba(56,139,253,0.12)"
+            border = "rgba(56,139,253,0.7)"
+            color = "#e6edf3"
+            shadow = "box-shadow:0 0 0 1px rgba(56,139,253,0.18);"
         return (f'<a href="{html.escape(url, quote=True)}" style="display:inline-block;background:{bg};'
-                f'color:{color};border:1px solid {border};border-radius:6px;padding:6px 14px;'
+                f'color:{color};border:1px solid {border};{shadow}border-radius:6px;padding:6px 14px;'
                 f'font-weight:600;text-decoration:none;line-height:1.3;white-space:nowrap">{label}</a>')
 
-    links = [link(grafana + "/d/sql-server-overview", "&#8592; Overview", True)]
+    links = [link(grafana + "/d/sql-server-overview", "&#8592; Overview", overview=True)]
     path = path.rstrip("/") or "/"
     if path == "/alerts":
         links.append(link(public_path("/alerts/config"), "&#9881; Alert Config", True))
