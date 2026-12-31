@@ -1,7 +1,7 @@
 {
   "uid": "sql-server-overview",
   "title": "SQL Server Overview",
-  "description": "Estate command centre for sql1 and sql2 (availability group AG_Lab): an estate pulse strip (instances up, active alerts, AG failovers, long-running SQL Agent jobs), clickable domain summary cards for each detail dashboard, and estate trend charts. Collected by burningalchemist/sql_exporter and stored in Prometheus.",
+  "description": "Estate command centre for sql1 and sql2 (availability group AG_Lab): an estate pulse strip (instances up, active alerts, AG failovers, long-running SQL Agent jobs) and clickable summary cards for Performance and each detail dashboard, plus Plan Visualizer and Alert Config. Collected by burningalchemist/sql_exporter and stored in Prometheus.",
   "tags": [
     "sql-server",
     "observability",
@@ -42,42 +42,6 @@
       "keepTime": true,
       "includeVars": true,
       "targetBlank": false
-    },
-    {
-      "title": "Alerts",
-      "type": "link",
-      "url": "http://localhost:8080/alerts",
-      "icon": "bolt",
-      "keepTime": false,
-      "includeVars": false,
-      "targetBlank": false,
-      "tooltip": "plan-bridge: active and recent alerts; Alert Config is available from this page",
-      "asDropdown": false,
-      "tags": []
-    },
-    {
-      "title": "Plan Visualizer",
-      "type": "link",
-      "url": "http://localhost:8080/",
-      "icon": "external link",
-      "keepTime": false,
-      "includeVars": false,
-      "targetBlank": false,
-      "tooltip": "plan-bridge: plan_visualizer_v4.html",
-      "asDropdown": false,
-      "tags": []
-    },
-    {
-      "title": "Failovers",
-      "type": "link",
-      "url": "http://localhost:8080/ag-failovers",
-      "icon": "external link",
-      "keepTime": false,
-      "includeVars": false,
-      "targetBlank": false,
-      "tooltip": "plan-bridge: Always On failover tracker (acknowledge failovers here)",
-      "asDropdown": false,
-      "tags": []
     }
   ],
   "annotations": {
@@ -196,6 +160,13 @@
                 }
               }
             }
+          ],
+          "links": [
+            {
+              "title": "Open Performance",
+              "url": "/d/sql-server-performance?var-target=${__field.labels.target}",
+              "targetBlank": false
+            }
           ]
         },
         "overrides": []
@@ -217,7 +188,14 @@
           "valueSize": 20
         }
       },
-      "description": "mssql_instance_up: 1 (UP) when the collector query succeeded on that SQL Server, 0 or missing when it did not. Unlike the automatic up metric, this ignores Prometheus scrape targets that are not SQL Server instances."
+      "description": "mssql_instance_up: 1 (UP) when the collector query succeeded on that SQL Server, 0 or missing when it did not. Unlike the automatic up metric, this ignores Prometheus scrape targets that are not SQL Server instances. Click to open Performance for this server.",
+      "links": [
+        {
+          "title": "Open Performance",
+          "url": "/d/sql-server-performance",
+          "targetBlank": false
+        }
+      ]
     },
     {
       "id": 15,
@@ -577,6 +555,91 @@
       ]
     },
     {
+      "id": 28,
+      "type": "stat",
+      "title": "Performance · Batch Req/s",
+      "description": "SQL Server batch requests per second over the last 5 minutes (rate of mssql_batch_requests_total), the same metric as the Batch Requests/sec chart on Performance. Click to open Performance for this server.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 3,
+        "w": 6,
+        "x": 0,
+        "y": 2
+      },
+      "links": [
+        {
+          "title": "Open Performance",
+          "url": "/d/sql-server-performance",
+          "targetBlank": false
+        }
+      ],
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "sum by (target) (rate(mssql_batch_requests_total{target=~\"$target\"}[5m]))",
+          "legendFormat": "{{target}}",
+          "instant": true,
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "decimals": 1,
+          "noValue": "n/a",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "links": [
+            {
+              "title": "Open Performance",
+              "url": "/d/sql-server-performance?var-target=${__field.labels.target}",
+              "targetBlank": false
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "auto",
+        "justifyMode": "auto",
+        "wideLayout": true,
+        "showPercentChange": false,
+        "text": {
+          "titleSize": 13,
+          "valueSize": 24
+        }
+      }
+    },
+    {
       "id": 20,
       "type": "stat",
       "title": "Live Activity · Blocked",
@@ -588,7 +651,7 @@
       "gridPos": {
         "h": 3,
         "w": 6,
-        "x": 0,
+        "x": 6,
         "y": 2
       },
       "links": [
@@ -688,7 +751,7 @@
       "gridPos": {
         "h": 3,
         "w": 6,
-        "x": 6,
+        "x": 12,
         "y": 2
       },
       "links": [
@@ -780,7 +843,7 @@
       "gridPos": {
         "h": 3,
         "w": 6,
-        "x": 12,
+        "x": 18,
         "y": 2
       },
       "links": [
@@ -880,8 +943,8 @@
       "gridPos": {
         "h": 3,
         "w": 6,
-        "x": 18,
-        "y": 2
+        "x": 0,
+        "y": 5
       },
       "links": [
         {
@@ -980,7 +1043,7 @@
       "gridPos": {
         "h": 3,
         "w": 6,
-        "x": 0,
+        "x": 6,
         "y": 5
       },
       "links": [
@@ -1080,7 +1143,7 @@
       "gridPos": {
         "h": 3,
         "w": 6,
-        "x": 6,
+        "x": 12,
         "y": 5
       },
       "links": [
@@ -1165,7 +1228,7 @@
       "gridPos": {
         "h": 3,
         "w": 6,
-        "x": 12,
+        "x": 18,
         "y": 5
       },
       "links": [
@@ -1268,9 +1331,9 @@
       },
       "gridPos": {
         "h": 3,
-        "w": 6,
-        "x": 18,
-        "y": 5
+        "w": 8,
+        "x": 0,
+        "y": 8
       },
       "links": [
         {
@@ -1351,123 +1414,27 @@
       }
     },
     {
-      "id": 5,
-      "type": "timeseries",
-      "title": "Batch Requests/sec",
+      "id": 29,
+      "type": "stat",
+      "title": "Plan Visualizer",
+      "description": "Opens the plan-bridge Plan Visualizer (plan_visualizer_v4.html) to view and analyse execution plans.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
       "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 8
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "editorMode": "code",
-          "expr": "sum by (target) (rate(mssql_batch_requests_total{target=~\"$target\"}[5m]))",
-          "legendFormat": "{{target}}",
-          "range": true,
-          "refId": "A"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "reqps",
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 10,
-            "showPoints": "never",
-            "spanNulls": true
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      }
-    },
-    {
-      "id": 6,
-      "type": "timeseries",
-      "title": "Page Life Expectancy (seconds)",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 8
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "editorMode": "code",
-          "expr": "mssql_page_life_expectancy_seconds{target=~\"$target\"}",
-          "legendFormat": "{{target}}",
-          "range": true,
-          "refId": "A"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "s",
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 10,
-            "showPoints": "never",
-            "spanNulls": true
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      }
-    },
-    {
-      "id": 7,
-      "type": "timeseries",
-      "title": "Active User Connections",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "h": 8,
+        "h": 3,
         "w": 8,
-        "x": 0,
-        "y": 16
+        "x": 8,
+        "y": 8
       },
+      "links": [
+        {
+          "title": "Open Plan Visualizer",
+          "url": "http://localhost:8080/",
+          "targetBlank": false
+        }
+      ],
       "targets": [
         {
           "datasource": {
@@ -1475,105 +1442,94 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "mssql_user_connections{target=~\"$target\"}",
-          "legendFormat": "{{target}}",
-          "range": true,
+          "expr": "vector(1)",
+          "legendFormat": "",
+          "instant": true,
+          "range": false,
           "refId": "A"
         }
       ],
       "fieldConfig": {
         "defaults": {
           "unit": "short",
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 10,
-            "showPoints": "never",
-            "spanNulls": true
-          }
+          "noValue": "n/a",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "dark-blue",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "1": {
+                  "text": "Open Plan Visualizer →",
+                  "color": "dark-blue",
+                  "index": 0
+                }
+              }
+            }
+          ],
+          "links": [
+            {
+              "title": "Open Plan Visualizer",
+              "url": "http://localhost:8080/",
+              "targetBlank": false
+            }
+          ]
         },
         "overrides": []
       },
       "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
         },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "orientation": "auto",
+        "justifyMode": "auto",
+        "wideLayout": true,
+        "showPercentChange": false,
+        "text": {
+          "titleSize": 13,
+          "valueSize": 24
         }
       }
     },
     {
-      "id": 8,
-      "type": "timeseries",
-      "title": "Buffer Cache Hit Ratio (%)",
+      "id": 30,
+      "type": "stat",
+      "title": "Alert Config",
+      "description": "Number of Grafana alert rules currently enabled (mssql_alert_rules_enabled from plan-bridge, driven by alerts.yml). Click to open Alert Config, where rules can be switched on or off and thresholds tuned.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
       "gridPos": {
-        "h": 8,
-        "w": 8,
-        "x": 8,
-        "y": 16
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "editorMode": "code",
-          "expr": "mssql_buffer_cache_hit_ratio{target=~\"$target\"}",
-          "legendFormat": "{{target}}",
-          "range": true,
-          "refId": "A"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "percent",
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 10,
-            "showPoints": "never",
-            "spanNulls": true
-          },
-          "min": 0,
-          "max": 100
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      }
-    },
-    {
-      "id": 9,
-      "type": "timeseries",
-      "title": "Signal Wait % (CPU pressure indicator)",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "h": 8,
+        "h": 3,
         "w": 8,
         "x": 16,
-        "y": 16
+        "y": 8
       },
+      "links": [
+        {
+          "title": "Open Alert Config",
+          "url": "http://localhost:8080/alerts/config",
+          "targetBlank": false
+        }
+      ],
       "targets": [
         {
           "datasource": {
@@ -1581,218 +1537,66 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "100 * sum by (target) (rate(mssql_signal_wait_time_ms_total{target=~\"$target\"}[5m])) / clamp_min(sum by (target) (rate(mssql_wait_time_ms_total{target=~\"$target\"}[5m])), 0.001)",
-          "legendFormat": "{{target}}",
-          "range": true,
+          "expr": "mssql_alert_rules_enabled",
+          "legendFormat": "rules enabled",
+          "instant": true,
+          "range": false,
           "refId": "A"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "percent",
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 10,
-            "showPoints": "never",
-            "spanNulls": true
-          }
+          "unit": "short",
+          "decimals": 0,
+          "noValue": "n/a",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {}
+            }
+          ],
+          "links": [
+            {
+              "title": "Open Alert Config",
+              "url": "http://localhost:8080/alerts/config",
+              "targetBlank": false
+            }
+          ]
         },
         "overrides": []
       },
       "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
         },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "auto",
+        "justifyMode": "auto",
+        "wideLayout": true,
+        "showPercentChange": false,
+        "text": {
+          "titleSize": 13,
+          "valueSize": 24
         }
-      },
-      "description": "Share of non-benign wait time spent waiting for a CPU after the resource was available. Sustained values above roughly 10-25% suggest CPU pressure."
-    },
-    {
-      "id": 10,
-      "type": "timeseries",
-      "title": "Top Wait Time by wait_type (ms/sec)",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "h": 9,
-        "w": 24,
-        "x": 0,
-        "y": 24
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "editorMode": "code",
-          "expr": "topk(10, sum by (target, wait_type) (rate(mssql_wait_time_ms_total{target=~\"$target\"}[5m])))",
-          "legendFormat": "{{target}} {{wait_type}}",
-          "range": true,
-          "refId": "A"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "ms",
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 10,
-            "showPoints": "never",
-            "spanNulls": true
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "description": "Milliseconds of wait accumulated per second, top 10 target/wait_type pairs. Benign background waits are excluded by the collector."
-    },
-    {
-      "id": 11,
-      "type": "timeseries",
-      "title": "Data & Log I/O Latency (ms/IO)",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "h": 9,
-        "w": 12,
-        "x": 0,
-        "y": 33
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "editorMode": "code",
-          "expr": "sum by (target, db, file_type) (rate(mssql_io_stall_read_ms_total{target=~\"$target\"}[5m])) / clamp_min(sum by (target, db, file_type) (rate(mssql_io_reads_total{target=~\"$target\"}[5m])), 0.001)",
-          "legendFormat": "{{target}} {{db}} {{file_type}} read",
-          "range": true,
-          "refId": "A"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "editorMode": "code",
-          "expr": "sum by (target, db, file_type) (rate(mssql_io_stall_write_ms_total{target=~\"$target\"}[5m])) / clamp_min(sum by (target, db, file_type) (rate(mssql_io_writes_total{target=~\"$target\"}[5m])), 0.001)",
-          "legendFormat": "{{target}} {{db}} {{file_type}} write",
-          "range": true,
-          "refId": "B"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "ms",
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 10,
-            "showPoints": "never",
-            "spanNulls": true
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "description": "Average stall per I/O over 5 minutes. file_type ROWS = data files, LOG = transaction log. Idle files show 0."
-    },
-    {
-      "id": 12,
-      "type": "timeseries",
-      "title": "Always On AG Log Send & Redo Queue (KB)",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "h": 9,
-        "w": 12,
-        "x": 12,
-        "y": 33
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "editorMode": "code",
-          "expr": "max by (ag_name, replica, db) (mssql_ag_log_send_queue_kb{target=~\"$target\"})",
-          "legendFormat": "{{ag_name}} {{replica}} {{db}} log send",
-          "range": true,
-          "refId": "A"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "editorMode": "code",
-          "expr": "max by (ag_name, replica, db) (mssql_ag_redo_queue_kb{target=~\"$target\"})",
-          "legendFormat": "{{ag_name}} {{replica}} {{db}} redo",
-          "range": true,
-          "refId": "B"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "kbytes",
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 10,
-            "showPoints": "never",
-            "spanNulls": true
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "description": "From sys.dm_hadr_database_replica_states. max() across the reporting instances avoids double counting, because each replica reports the queues it knows about. Empty when no availability group exists."
+      }
     }
   ]
 }

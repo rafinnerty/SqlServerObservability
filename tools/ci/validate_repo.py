@@ -162,7 +162,7 @@ def check_dashboards(metrics: set[str]) -> None:
                             err(f"{rel(path)}: panel '{p.get('title')}' uses unknown metric {m}")
         # top navigation bar: identical on every dashboard, every /d/ link resolves.
         # Slim bar: Overview, a Dashboards dropdown (dashboards tagged sql-server),
-        # Alerts, Plan Visualizer and Failovers.
+        # only: Alerts, Plan Visualizer, Failovers and Alert Config are cards on Overview.
         links = [(l.get("title"), l.get("url")) for l in d.get("links") or []]
         if reference_links is None:
             reference_links = links
@@ -178,12 +178,8 @@ def check_dashboards(metrics: set[str]) -> None:
         if "sql-server" not in (d.get("tags") or []):
             err(f"{rel(path)}: dashboard must carry the sql-server tag so the Dashboards dropdown lists it")
         nav_titles = [title for title, _ in links]
-        if nav_titles != ["Overview", "Dashboards", "Alerts", "Plan Visualizer", "Failovers"]:
-            err(f"{rel(path)}: top navigation should be Overview, Dashboards, Alerts, Plan Visualizer, Failovers (got {nav_titles})")
-        alerts = [url or "" for title, url in links
-                  if re.sub(r"[^a-z]", "", (title or "").lower()) == "alerts"]
-        if len(alerts) != 1 or not re.match(r"^https?://.+/alerts$", alerts[0]):
-            err(f"{rel(path)}: top navigation needs one Alerts link to plan-bridge /alerts")
+        if nav_titles != ["Overview", "Dashboards"]:
+            err(f"{rel(path)}: top navigation should be Overview, Dashboards (got {nav_titles})")
         def check_same_tab(node, where):
             if isinstance(node, dict):
                 if "targetBlank" in node and node["targetBlank"] is not False:
@@ -376,8 +372,9 @@ def check_failover_tracking(collector_metrics: set[str], bridge_metrics: set[str
                 continue
             if metric not in json.dumps(p.get("targets")) or link not in json.dumps(p):
                 err(f"{rel(path)}: '{title}' should query {metric} and link to {link}")
-        if not any(l.get("url") == link for l in d.get("links") or []):
-            err(f"{rel(path)}: top navigation is missing the Failovers link")
+        if link not in json.dumps(d.get("panels") or []) and not any(
+                l.get("url") == link for l in d.get("links") or []):
+            err(f"{rel(path)}: no panel or link points to {link}")
     with open(os.path.join(ROOT, "README.md"), encoding="utf-8") as fh:
         head = fh.read()[:4000]
     if "no built-in authentication" not in head or "BIND_HOST=127.0.0.1" not in head:

@@ -21,11 +21,12 @@ Built and tested against a Hyper-V SQL Server 2025 lab: **sql1** and **sql2** in
 
 ## Dashboard tabs
 
-Every dashboard has the same slim top bar: **Overview · Dashboards ▾ · Alerts · Plan Visualizer · Failovers**. **Dashboards** is a dropdown listing every dashboard (all tagged `sql-server`), and every link opens in the same tab. The top KPI cards on each dashboard are kept compact.
+Every dashboard has the same slim top bar: **Overview · Dashboards ▾**. Alerts, Plan Visualizer, Failovers and Alert Config are clickable cards on Overview. **Dashboards** is a dropdown listing every dashboard (all tagged `sql-server`), and every link opens in the same tab. The top KPI cards on each dashboard are kept compact.
 
 | Tab | What it answers | Screenshot |
 | --- | --- | --- |
-| **Overview** | Estate command centre. **Estate pulse** strip: **Instances Up**, **Active Alerts** (green `OK` at 0, red count when firing), **AG Failovers** (green `None`, red elapsed time labelled `Unacked` while the failover is unacknowledged, orange labelled `Acked` once acknowledged) and **Long-Running Jobs** (running SQL Agent jobs over the Alert Config minutes threshold; green `OK` at 0, red at 1+). Below it, eight clickable **domain summary** cards, one per detail dashboard: Live Activity · Blocked, Query Store · PLE (s), DBs & Storage · CHECKDB Overdue, Always On · Sync Issues, Ops & Deadlocks · Failed Jobs (24h), Index & Stats · SQL Uptime, Security · Failed Logins (24h) and Host OS · CPU %. Each card opens its dashboard for that server. Estate trend charts follow: batch requests, PLE, connections, buffer cache hit ratio, signal waits, top waits (benign waits filtered out), file I/O latency, AG queues  | [01-overview](docs/screenshots/01-overview.png) |
+| **Overview** | Single-screen estate command centre of clickable cards. **Estate pulse** strip: **Instances Up** (opens Performance), **Active Alerts** (green `OK` at 0, red count when firing; opens Alerts), **AG Failovers** (green `None`, red elapsed time labelled `Unacked` while the failover is unacknowledged, orange labelled `Acked` once acknowledged; opens Failovers) and **Long-Running Jobs** (running SQL Agent jobs over the Alert Config minutes threshold; green `OK` at 0, red at 1+). Below it, clickable **summary** cards: Performance · Batch Req/s, Live Activity · Blocked, Query Store · PLE (s), DBs & Storage · CHECKDB Overdue, Always On · Sync Issues, Ops & Deadlocks · Failed Jobs (24h), Index & Stats · SQL Uptime, Security · Failed Logins (24h) and Host OS · CPU %, plus **Plan Visualizer** and **Alert Config** (enabled rule count) cards. Each card opens its page for that server, in the same tab 
+| **Performance** | The estate trend charts moved from Overview: batch requests, PLE, connections, buffer cache hit ratio, signal waits, top waits (benign waits filtered out), file I/O latency, AG log send and redo queues | |
 | **Live Activity** | What's running right now (sp_WhoIsActive style)? Shows running requests with waits, CPU, reads, TempDB MB and memory grant requested / granted / used. Also covers the recursive **blocking chain** (head blocker → victims), workspace memory grants (pending = `RESOURCE_SEMAPHORE`) and TempDB task space. **Analyze Live Plan** on any row opens the in-flight plan | [02-live-activity](docs/screenshots/02-live-activity.png) |
 | **Query Store** | Top N (3 / 5 / 10 / 20) expensive queries by CPU, duration or reads; per-query trends; multi-plan regressions; one-click **Analyze** of the stored plan | [03-query-store](docs/screenshots/03-query-store.png) |
 | **Index & Stats** | Uptime banner (index usage DMVs reset on restart, so it warns you before you drop a "month-end" index), stale statistics vs the 2016+ dynamic threshold, unused write-heavy indexes, hot-page lock and latch contention, and filtered missing-index candidates with a `CREATE INDEX` preview | [04-index-statistics](docs/screenshots/04-index-statistics.png) |
@@ -57,7 +58,7 @@ Every dashboard has the same slim top bar: **Overview · Dashboards ▾ · Alert
        ├──────────────> sql_exporter:9399 <── scrape ── Prometheus:9090 <── PromQL ──┐
  sql2 ─┘                 (6 collectors)                 (30-day TSDB)                 │
    │                                                                                  │
-   ├── direct SQL (Query Store, live DMVs, XE) ──────────────────────> Grafana:3000 ──┤ 9 dashboards
+   ├── direct SQL (Query Store, live DMVs, XE) ──────────────────────> Grafana:3000 ──┤ 10 dashboards
    │                                                                  11 alert rules │
    ├── Query Store plan XML ──┐                                                      │
    ├── live plans (DMVs) ─────┼──> plan-bridge:8080 ──> plan_visualizer_v4.html <────┘ one-click links
@@ -103,7 +104,7 @@ grafana/provisioning/dashboards/
 grafana/provisioning/alerting/         alert-rules.yml, contact-points.yml, notification-policies.yml,
                                        contact-points.prod.yml.example (Slack, Teams, PagerDuty, e-mail)
 grafana/docker-entrypoint.sh           production: exports *_FILE Docker secrets for provisioning
-grafana/dashboards/                    9 dashboards (JSON), including host-os-metrics.json
+grafana/dashboards/                    10 dashboards (JSON), including host-os-metrics.json
 plan-bridge/app.py                     /plan, /live-plan, /deadlock, /alerts, /ag-failovers, /metrics
 plan-bridge/targets_config.py          targets.yml loader and validator (standard library only)
 plan-bridge/test_app.py                route and unit tests (no SQL Server needed)

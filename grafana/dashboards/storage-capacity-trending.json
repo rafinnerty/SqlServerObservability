@@ -43,42 +43,6 @@
       "keepTime": true,
       "includeVars": true,
       "targetBlank": false
-    },
-    {
-      "title": "Alerts",
-      "type": "link",
-      "url": "http://localhost:8080/alerts",
-      "icon": "bolt",
-      "keepTime": false,
-      "includeVars": false,
-      "targetBlank": false,
-      "tooltip": "plan-bridge: active and recent alerts; Alert Config is available from this page",
-      "asDropdown": false,
-      "tags": []
-    },
-    {
-      "title": "Plan Visualizer",
-      "type": "link",
-      "url": "http://localhost:8080/",
-      "icon": "external link",
-      "keepTime": false,
-      "includeVars": false,
-      "targetBlank": false,
-      "tooltip": "plan-bridge: plan_visualizer_v4.html",
-      "asDropdown": false,
-      "tags": []
-    },
-    {
-      "title": "Failovers",
-      "type": "link",
-      "url": "http://localhost:8080/ag-failovers",
-      "icon": "external link",
-      "keepTime": false,
-      "includeVars": false,
-      "targetBlank": false,
-      "tooltip": "plan-bridge: Always On failover tracker (acknowledge failovers here)",
-      "asDropdown": false,
-      "tags": []
     }
   ],
   "templating": {
