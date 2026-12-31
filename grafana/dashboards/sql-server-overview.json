@@ -628,7 +628,7 @@
       "id": 14,
       "type": "stat",
       "title": "Last AG Failover",
-      "description": "How long ago the latest known failover of each availability group happened (mssql_ag_seconds_since_failover from plan-bridge). Green None when no failover is recorded; the elapsed time is red when the failover is unacknowledged and orange when it has been acknowledged. Click for the full failover and acknowledgement history.",
+      "description": "How long ago the latest known failover of each availability group happened (mssql_ag_seconds_since_failover from plan-bridge). Green None when no failover is recorded; the elapsed time is red when the failover is unacknowledged and green when it has been acknowledged. Click for the full failover and acknowledgement history.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -730,7 +730,7 @@
                       "value": null
                     },
                     {
-                      "color": "orange",
+                      "color": "green",
                       "value": 0
                     }
                   ]
