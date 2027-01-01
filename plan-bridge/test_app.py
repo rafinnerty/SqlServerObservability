@@ -841,21 +841,30 @@ class AlertsConfigTests(unittest.TestCase):
     def test_catalog_has_existing_and_daily_checks(self):
         uids = [r["uid"] for r in alerts_config.ALERT_CATALOG]
         self.assertEqual(len(uids), len(set(uids)))
-        self.assertEqual(len(uids), 35)
+        self.assertEqual(len(uids), 39)
         for uid in ("sqlobs-instance-down", "sqlobs-ag-failover-unacked", "sqlobs-privileged-role-drift",
                     "sqlobs-checkdb-overdue", "sqlobs-checkdb-secondary-overdue", "sqlobs-db-not-online",
                     "sqlobs-qs-plan-regression", "sqlobs-qs-force-plan-failed", "sqlobs-qs-read-only",
-                    "sqlobs-qs-storage-high"):
+                    "sqlobs-qs-storage-high", "sqlobs-tempdb-space-high", "sqlobs-tempdb-version-store-high",
+                    "sqlobs-tempdb-version-store-long-txn", "sqlobs-tempdb-allocation-contention"):
             self.assertIn(uid, uids)
         enabled = {r["uid"] for r in alerts_config.ALERT_CATALOG if r["enabled"]}
-        self.assertEqual(len(enabled), 17)
+        self.assertEqual(len(enabled), 21)
         self.assertIn("sqlobs-db-not-online", enabled)
         self.assertIn("sqlobs-checkdb-overdue", enabled)
         self.assertIn("sqlobs-qs-plan-regression", enabled)
         self.assertIn("sqlobs-qs-force-plan-failed", enabled)
         self.assertIn("sqlobs-qs-read-only", enabled)
         self.assertIn("sqlobs-qs-storage-high", enabled)
+        self.assertIn("sqlobs-tempdb-space-high", enabled)
+        self.assertIn("sqlobs-tempdb-version-store-high", enabled)
+        self.assertIn("sqlobs-tempdb-version-store-long-txn", enabled)
+        self.assertIn("sqlobs-tempdb-allocation-contention", enabled)
         self.assertEqual(alerts_config.CATALOG_BY_UID["sqlobs-qs-storage-high"]["threshold"], 85)
+        self.assertEqual(alerts_config.CATALOG_BY_UID["sqlobs-tempdb-space-high"]["threshold"], 85)
+        self.assertEqual(alerts_config.CATALOG_BY_UID["sqlobs-tempdb-version-store-high"]["threshold"], 2048)
+        self.assertEqual(alerts_config.CATALOG_BY_UID["sqlobs-tempdb-version-store-long-txn"]["threshold"], 1800)
+        self.assertEqual(alerts_config.CATALOG_BY_UID["sqlobs-tempdb-allocation-contention"]["threshold"], 5)
         sec = alerts_config.CATALOG_BY_UID["sqlobs-checkdb-secondary-overdue"]
         self.assertTrue(sec["requires_elevated"])
 
@@ -872,10 +881,12 @@ class AlertsConfigTests(unittest.TestCase):
         text = alerts_config.render_alert_rules_yml(alerts_config.default_config())
         with open(os.path.join(REPO_ROOT, "grafana", "provisioning", "alerting", "alert-rules.yml"), encoding="utf-8") as fh:
             self.assertEqual(fh.read().replace("\r\n", "\n"), alerts_config.render_alert_rules_yml(alerts_config.load_alerts_config(os.path.join(REPO_ROOT, "alerts.yml"))))
-        self.assertEqual(text.count("      - uid: "), 17)
+        self.assertEqual(text.count("      - uid: "), 21)
         self.assertIn("      - uid: sqlobs-checkdb-overdue\n", text)
         self.assertIn("      - uid: sqlobs-qs-plan-regression\n", text)
         self.assertIn("      - uid: sqlobs-qs-storage-high\n", text)
+        self.assertIn("      - uid: sqlobs-tempdb-space-high\n", text)
+        self.assertIn("      - uid: sqlobs-tempdb-allocation-contention\n", text)
         active_rules, deleted_rules = text.split("deleteRules:", 1)
         self.assertNotIn("    uid: sqlobs-checkdb-overdue\n", deleted_rules)
         self.assertIn('runbook_url: "http://localhost:8080/ag-failovers"', text)
@@ -954,7 +965,11 @@ class AlertConfigRouteTests(unittest.TestCase):
         status, body = self.request("/api/alerts/config")
         self.assertEqual(status, 200)
         data = json.loads(body)
-        self.assertEqual(len(data["rules"]), 35)
+        self.assertEqual(len(data["rules"]), 39)
+        self.assertIn("TempDB & Version Store", data["categories"])
+        uids = {r["uid"] for r in data["rules"]}
+        self.assertIn("sqlobs-tempdb-space-high", uids)
+        self.assertIn("sqlobs-tempdb-allocation-contention", uids)
 
     def test_save_and_restore_round_trip(self):
         status, body = self.post({"alerts": {"sqlobs-sa-login-enabled": {"enabled": True, "threshold": 5}}})
@@ -1489,3 +1504,88 @@ class LongRunningThresholdTests(unittest.TestCase):
         self.assertIn("r.running_minutes > @long_running_min", sql)
         mapping = table["fieldConfig"]["overrides"][0]["properties"][0]["value"][0]["options"]
         self.assertEqual(mapping["Long-running"]["color"], "red")
+
+
+class TempdbDeepDiveTests(unittest.TestCase):
+    """TempDB & Version Store metrics, dashboard section and least-privilege login notes."""
+
+    def test_collector_exposes_tempdb_metrics(self):
+        path = os.path.join(REPO_ROOT, "sql_exporter", "collectors", "sqlserver_tempdb.collector.yml")
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read()
+        for metric in (
+            "mssql_tempdb_space_used_percent",
+            "mssql_tempdb_user_objects_mb",
+            "mssql_tempdb_internal_objects_mb",
+            "mssql_tempdb_version_store_mb",
+            "mssql_tempdb_unallocated_mb",
+            "mssql_tempdb_allocation_contention_waits",
+            "mssql_tempdb_longest_version_store_txn_seconds",
+        ):
+            self.assertIn(metric, text)
+        self.assertIn("tempdb.sys.dm_db_file_space_usage", text)
+        self.assertIn("sys.dm_tran_active_snapshot_database_transactions", text)
+        self.assertIn("PAGELATCH_", text)
+        self.assertNotIn("CREATE TABLE", text.upper())
+        self.assertNotIn("SELECT INTO", text.upper())
+        with open(os.path.join(REPO_ROOT, "sql_exporter", "sql_exporter.yml"), encoding="utf-8") as fh:
+            self.assertIn("sqlserver_tempdb", fh.read())
+
+    def test_storage_dashboard_keeps_uid_nav_and_adds_tempdb_section(self):
+        path = os.path.join(REPO_ROOT, "grafana", "dashboards", "storage-capacity-trending.json")
+        with open(path, encoding="utf-8") as fh:
+            dash = json.load(fh)
+        self.assertEqual(dash["uid"], "storage-capacity-trending")
+        titles = [p.get("title") for p in dash["panels"]]
+        self.assertIn("Database Health Summary", titles)
+        self.assertEqual(titles.count("Database Health Summary"), 2)
+        for title in (
+            "TempDB Used %",
+            "Version Store MB",
+            "Internal Objects MB",
+            "User Objects MB",
+            "TempDB Allocation Contention Waits",
+            "Longest Version Store Txn (s)",
+            "TempDB Space Breakdown Over Time",
+            "TempDB Data File Layout & Balance",
+            "Top Active TempDB-Consuming Sessions",
+            "Active Version Store Transactions",
+            "TempDB PAGELATCH Waiters (2:*:*)",
+        ):
+            self.assertIn(title, titles)
+        links = dash["links"]
+        self.assertEqual(links[0]["title"], "Overview")
+        self.assertTrue(all(l.get("targetBlank") is False for l in links))
+        summary = [p for p in dash["panels"] if p.get("title") == "Database Health Summary" and p.get("type") == "table"][0]
+        sql = summary["targets"][0]["rawSql"]
+        self.assertIn("database_name", sql)
+        self.assertIn("compat_level", sql)
+        sessions = [p for p in dash["panels"] if p.get("title") == "Top Active TempDB-Consuming Sessions"][0]
+        session_sql = sessions["targets"][0]["rawSql"]
+        self.assertIn("tempdb.sys.dm_db_session_space_usage", session_sql)
+        self.assertIn("tempdb.sys.dm_db_task_space_usage", session_sql)
+        self.assertIn("LEFT JOIN sys.dm_exec_sessions", session_sql)
+        self.assertIn("LEFT JOIN sys.dm_exec_requests", session_sql)
+        self.assertIn("Analyze Live Plan", session_sql)
+        version = [p for p in dash["panels"] if p.get("title") == "Active Version Store Transactions"][0]
+        self.assertIn("sys.dm_tran_active_snapshot_database_transactions", version["targets"][0]["rawSql"])
+        waiters = [p for p in dash["panels"] if p.get("title") == "TempDB PAGELATCH Waiters (2:*:*)"][0]
+        wait_sql = waiters["targets"][0]["rawSql"]
+        self.assertIn("PAGELATCH_", wait_sql)
+        self.assertIn("2:%", wait_sql)
+        self.assertIn("PFS", wait_sql)
+        used = [p for p in dash["panels"] if p.get("title") == "TempDB Used %"][0]
+        steps = used["fieldConfig"]["defaults"]["thresholds"]["steps"]
+        self.assertEqual([(s["color"], s["value"]) for s in steps],
+                         [("green", None), ("orange", 70), ("red", 85)])
+
+    def test_monitoring_login_covers_tempdb(self):
+        path = os.path.join(REPO_ROOT, "scripts", "create-monitoring-login.sql")
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read()
+        self.assertIn("CONNECT ANY DATABASE", text)
+        self.assertIn("VIEW SERVER STATE", text)
+        self.assertIn("tempdb.sys.dm_db_file_space_usage", text)
+        self.assertIn("EXECUTE AS LOGIN = N'sql_exporter_mon'", text)
+        self.assertNotRegex(text, r"(?i)GRANT\s+sysadmin")
+        self.assertNotRegex(text, r"(?i)ALTER SERVER ROLE\s+\[?sysadmin")

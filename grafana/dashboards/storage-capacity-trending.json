@@ -1,13 +1,14 @@
 {
   "uid": "storage-capacity-trending",
   "title": "SQL Server Databases & Storage",
-  "description": "Per-database health (state, recovery, backups, DBCC CHECKDB, log reuse, VLFs and configuration), followed by OS volume free space, disk exhaustion forecast, database file growth and tempdb space.",
+  "description": "Per-database health (state, recovery, backups, DBCC CHECKDB, log reuse, VLFs and configuration), OS volume free space, disk exhaustion forecast, database file growth, and a TempDB & Version Store deep-dive (space, files, consuming sessions, snapshot transactions and PFS/GAM/SGAM allocation contention).",
   "tags": [
     "sql-server",
     "storage",
     "capacity",
     "tempdb",
-    "databases"
+    "databases",
+    "version-store"
   ],
   "timezone": "browser",
   "editable": true,
@@ -1412,6 +1413,1908 @@
                 "value": {
                   "type": "color-text"
                 }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      }
+    },
+    {
+      "id": 10,
+      "type": "row",
+      "title": "TempDB & Version Store Deep-Dive",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 45,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 11,
+      "type": "stat",
+      "title": "TempDB Used %",
+      "description": "mssql_tempdb_space_used_percent: allocated tempdb data-file pages. Green < 70%, orange 70-85%, red >= 85%.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 3,
+        "w": 4,
+        "x": 0,
+        "y": 46
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "max by (target) (mssql_tempdb_space_used_percent{target=~\"$target\"})",
+          "legendFormat": "{{target}}",
+          "instant": true,
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "decimals": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 70
+              },
+              {
+                "color": "red",
+                "value": 85
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "n/a",
+                  "color": "text"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "auto",
+        "justifyMode": "auto",
+        "wideLayout": true,
+        "showPercentChange": false,
+        "text": {
+          "titleSize": 12,
+          "valueSize": 20
+        }
+      }
+    },
+    {
+      "id": 12,
+      "type": "stat",
+      "title": "Version Store MB",
+      "description": "mssql_tempdb_version_store_mb: tempdb space reserved for row versions (RCSI, snapshot, triggers, online rebuilds).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 3,
+        "w": 4,
+        "x": 4,
+        "y": 46
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "max by (target) (mssql_tempdb_version_store_mb{target=~\"$target\"})",
+          "legendFormat": "{{target}}",
+          "instant": true,
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "mbytes",
+          "decimals": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1024
+              },
+              {
+                "color": "red",
+                "value": 2048
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "n/a",
+                  "color": "text"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "auto",
+        "justifyMode": "auto",
+        "wideLayout": true,
+        "showPercentChange": false,
+        "text": {
+          "titleSize": 12,
+          "valueSize": 20
+        }
+      }
+    },
+    {
+      "id": 13,
+      "type": "stat",
+      "title": "Internal Objects MB",
+      "description": "mssql_tempdb_internal_objects_mb: sorts, hashes and spools.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 3,
+        "w": 4,
+        "x": 8,
+        "y": 46
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "max by (target) (mssql_tempdb_internal_objects_mb{target=~\"$target\"})",
+          "legendFormat": "{{target}}",
+          "instant": true,
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "mbytes",
+          "decimals": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "n/a",
+                  "color": "text"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "auto",
+        "justifyMode": "auto",
+        "wideLayout": true,
+        "showPercentChange": false,
+        "text": {
+          "titleSize": 12,
+          "valueSize": 20
+        }
+      }
+    },
+    {
+      "id": 14,
+      "type": "stat",
+      "title": "User Objects MB",
+      "description": "mssql_tempdb_user_objects_mb: #temp tables and table variables.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 3,
+        "w": 4,
+        "x": 12,
+        "y": 46
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "max by (target) (mssql_tempdb_user_objects_mb{target=~\"$target\"})",
+          "legendFormat": "{{target}}",
+          "instant": true,
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "mbytes",
+          "decimals": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "n/a",
+                  "color": "text"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "auto",
+        "justifyMode": "auto",
+        "wideLayout": true,
+        "showPercentChange": false,
+        "text": {
+          "titleSize": 12,
+          "valueSize": 20
+        }
+      }
+    },
+    {
+      "id": 15,
+      "type": "stat",
+      "title": "TempDB Allocation Contention Waits",
+      "description": "mssql_tempdb_allocation_contention_waits: tasks currently waiting on PAGELATCH_* for a tempdb PFS, GAM or SGAM page (2:*:*).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 3,
+        "w": 4,
+        "x": 16,
+        "y": 46
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "max by (target) (mssql_tempdb_allocation_contention_waits{target=~\"$target\"})",
+          "legendFormat": "{{target}}",
+          "instant": true,
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 5
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "n/a",
+                  "color": "text"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "auto",
+        "justifyMode": "auto",
+        "wideLayout": true,
+        "showPercentChange": false,
+        "text": {
+          "titleSize": 12,
+          "valueSize": 20
+        }
+      }
+    },
+    {
+      "id": 16,
+      "type": "stat",
+      "title": "Longest Version Store Txn (s)",
+      "description": "mssql_tempdb_longest_version_store_txn_seconds: age of the oldest active snapshot / RCSI transaction pinning the version store. 0 when none.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 3,
+        "w": 4,
+        "x": 20,
+        "y": 46
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "max by (target) (mssql_tempdb_longest_version_store_txn_seconds{target=~\"$target\"})",
+          "legendFormat": "{{target}}",
+          "instant": true,
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 600
+              },
+              {
+                "color": "red",
+                "value": 1800
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "n/a",
+                  "color": "text"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "auto",
+        "justifyMode": "auto",
+        "wideLayout": true,
+        "showPercentChange": false,
+        "text": {
+          "titleSize": 12,
+          "valueSize": 20
+        }
+      }
+    },
+    {
+      "id": 17,
+      "type": "timeseries",
+      "title": "TempDB Space Breakdown Over Time",
+      "description": "Stacked tempdb space from tempdb.sys.dm_db_file_space_usage: user objects, internal objects, version store and unallocated free space.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 24,
+        "x": 0,
+        "y": 49
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "mssql_tempdb_user_objects_mb{target=~\"$target\"}",
+          "legendFormat": "{{target}} User Objects MB",
+          "refId": "A",
+          "range": true
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "mssql_tempdb_internal_objects_mb{target=~\"$target\"}",
+          "legendFormat": "{{target}} Internal Objects MB",
+          "refId": "B",
+          "range": true
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "mssql_tempdb_version_store_mb{target=~\"$target\"}",
+          "legendFormat": "{{target}} Version Store MB",
+          "refId": "C",
+          "range": true
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "mssql_tempdb_unallocated_mb{target=~\"$target\"}",
+          "legendFormat": "{{target}} Unallocated Free Space MB",
+          "refId": "D",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "mbytes",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 40,
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 18,
+      "type": "table",
+      "title": "TempDB Data File Layout & Balance",
+      "description": "Per-file tempdb data-file layout from tempdb.sys.database_files and tempdb.sys.dm_db_file_space_usage. UNBALANCED SIZE means the data files are not equal; MIXED GROWTH means autogrowth settings differ. pct_used uses the same 70 / 85 thresholds as TempDB Used %.",
+      "datasource": {
+        "type": "mssql",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 58
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "mssql",
+            "uid": "${ds}"
+          },
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true,
+          "rawSql": "-- TempDB data-file layout. Needs VIEW SERVER STATE and access to tempdb.\nSET NOCOUNT ON;\n;WITH files AS (\n    SELECT\n        df.file_id,\n        df.name,\n        CAST(df.size * 8 / 1024.0 AS decimal(18, 2)) AS total_mb,\n        CAST((df.size - ISNULL(fsu.unallocated_extent_page_count, 0)) * 8 / 1024.0 AS decimal(18, 2)) AS used_mb,\n        CAST(ISNULL(fsu.unallocated_extent_page_count, 0) * 8 / 1024.0 AS decimal(18, 2)) AS free_mb,\n        CAST(100.0 * (df.size - ISNULL(fsu.unallocated_extent_page_count, 0)) / NULLIF(df.size, 0) AS decimal(5, 1)) AS pct_used,\n        CAST(ISNULL(fsu.user_object_reserved_page_count, 0) * 8 / 1024.0 AS decimal(18, 2)) AS user_objects_mb,\n        CAST(ISNULL(fsu.internal_object_reserved_page_count, 0) * 8 / 1024.0 AS decimal(18, 2)) AS internal_objects_mb,\n        CAST(ISNULL(fsu.version_store_reserved_page_count, 0) * 8 / 1024.0 AS decimal(18, 2)) AS version_store_mb,\n        CASE WHEN df.is_percent_growth = 1\n             THEN CAST(df.growth AS nvarchar(12)) + N'%'\n             ELSE CAST(CAST(df.growth * 8.0 / 1024 AS decimal(18, 1)) AS nvarchar(20)) + N' MB'\n        END AS growth_setting,\n        df.size AS size_pages,\n        df.growth,\n        CAST(df.is_percent_growth AS int) AS is_percent_growth\n    FROM tempdb.sys.database_files AS df\n    LEFT JOIN tempdb.sys.dm_db_file_space_usage AS fsu ON fsu.file_id = df.file_id\n    WHERE df.type = 0\n)\nSELECT\n    file_id,\n    name,\n    total_mb,\n    used_mb,\n    free_mb,\n    pct_used,\n    user_objects_mb,\n    internal_objects_mb,\n    version_store_mb,\n    growth_setting,\n    CASE\n        WHEN MIN(size_pages) OVER () <> MAX(size_pages) OVER () THEN N'UNBALANCED SIZE'\n        WHEN MIN(growth) OVER () <> MAX(growth) OVER ()\n          OR MIN(is_percent_growth) OVER () <> MAX(is_percent_growth) OVER () THEN N'MIXED GROWTH'\n        ELSE N'OK'\n    END AS balance\nFROM files\nORDER BY file_id;\n",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true,
+            "inspect": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "file_id"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 70
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "name"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 160
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "total_mb"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 100
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              },
+              {
+                "id": "unit",
+                "value": "mbytes"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "used_mb"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 100
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              },
+              {
+                "id": "unit",
+                "value": "mbytes"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "free_mb"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 100
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              },
+              {
+                "id": "unit",
+                "value": "mbytes"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "pct_used"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 90
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              },
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 70
+                    },
+                    {
+                      "color": "red",
+                      "value": 85
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "user_objects_mb"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 130
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              },
+              {
+                "id": "unit",
+                "value": "mbytes"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "internal_objects_mb"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 150
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              },
+              {
+                "id": "unit",
+                "value": "mbytes"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "version_store_mb"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 140
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              },
+              {
+                "id": "unit",
+                "value": "mbytes"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "growth_setting"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 120
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "balance"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 150
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "OK": {
+                        "text": "OK",
+                        "color": "green",
+                        "index": 0
+                      },
+                      "UNBALANCED SIZE": {
+                        "text": "UNBALANCED SIZE",
+                        "color": "red",
+                        "index": 1
+                      },
+                      "MIXED GROWTH": {
+                        "text": "MIXED GROWTH",
+                        "color": "orange",
+                        "index": 2
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      }
+    },
+    {
+      "id": 19,
+      "type": "table",
+      "title": "Top Active TempDB-Consuming Sessions",
+      "description": "Sessions holding or allocating TempDB space (tempdb.sys.dm_db_session_space_usage left-joined to task space, sessions and requests) so idle sessions that still hold #temp tables appear. Analyze Live Plan opens plan_visualizer_v4 when a request and plan_handle are active.",
+      "datasource": {
+        "type": "mssql",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 24,
+        "x": 0,
+        "y": 66
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "mssql",
+            "uid": "${ds}"
+          },
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true,
+          "rawSql": "-- Sessions holding or allocating TempDB space. Session usage is left-joined so\n-- idle sessions that still hold #temp tables show up. Needs VIEW SERVER STATE.\nSET NOCOUNT ON;\n;WITH sess AS (\n    SELECT\n        ssu.session_id,\n        SUM(ssu.user_objects_alloc_page_count - ssu.user_objects_dealloc_page_count) AS user_pages,\n        SUM(ssu.internal_objects_alloc_page_count - ssu.internal_objects_dealloc_page_count) AS internal_pages\n    FROM tempdb.sys.dm_db_session_space_usage AS ssu\n    GROUP BY ssu.session_id\n),\ntask AS (\n    SELECT\n        tsu.session_id,\n        SUM(tsu.user_objects_alloc_page_count - tsu.user_objects_dealloc_page_count) AS user_pages,\n        SUM(tsu.internal_objects_alloc_page_count - tsu.internal_objects_dealloc_page_count) AS internal_pages\n    FROM tempdb.sys.dm_db_task_space_usage AS tsu\n    GROUP BY tsu.session_id\n),\ncombined AS (\n    SELECT\n        COALESCE(sess.session_id, task.session_id) AS session_id,\n        ISNULL(sess.user_pages, 0) + ISNULL(task.user_pages, 0) AS user_pages,\n        ISNULL(sess.internal_pages, 0) + ISNULL(task.internal_pages, 0) AS internal_pages\n    FROM sess\n    FULL OUTER JOIN task ON task.session_id = sess.session_id\n)\nSELECT TOP (100)\n    CASE WHEN r.session_id IS NOT NULL AND r.plan_handle IS NOT NULL\n         THEN N'Analyze Live Plan' ELSE N'' END AS analyze,\n    LOWER(CONVERT(nvarchar(128), SERVERPROPERTY('MachineName'))) AS target_name,\n    c.session_id,\n    s.login_name,\n    s.host_name,\n    s.program_name,\n    COALESCE(r.status, s.status) AS status,\n    r.wait_type,\n    CAST(c.user_pages * 8 / 1024.0 AS decimal(18, 2)) AS user_objects_mb,\n    CAST(c.internal_pages * 8 / 1024.0 AS decimal(18, 2)) AS internal_objects_mb,\n    CAST((c.user_pages + c.internal_pages) * 8 / 1024.0 AS decimal(18, 2)) AS total_tempdb_mb,\n    LEFT(REPLACE(REPLACE(COALESCE(txt.text, recent.text, N''), CHAR(13), N' '), CHAR(10), N' '), 400) AS query_snippet,\n    CONVERT(varchar(130), r.plan_handle, 1) AS plan_handle,\n    r.request_id\nFROM combined AS c\nLEFT JOIN sys.dm_exec_sessions AS s ON s.session_id = c.session_id\nLEFT JOIN sys.dm_exec_requests AS r ON r.session_id = c.session_id\nOUTER APPLY sys.dm_exec_sql_text(r.sql_handle) AS txt\nOUTER APPLY sys.dm_exec_sql_text(s.most_recent_sql_handle) AS recent\nWHERE c.session_id <> @@SPID\n  AND (c.user_pages + c.internal_pages) > 0\nORDER BY (c.user_pages + c.internal_pages) DESC;\n",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true,
+            "inspect": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "analyze"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 150
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              },
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Open the live plan in plan_visualizer_v4",
+                    "url": "http://localhost:8080/live-plan?target=${__data.fields.target_name}&session_id=${__data.fields.session_id}&plan_handle=${__data.fields.plan_handle}",
+                    "targetBlank": false
+                  }
+                ]
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "target_name"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 90
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "session_id"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 90
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              },
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Open the live plan in plan_visualizer_v4",
+                    "url": "http://localhost:8080/live-plan?target=${__data.fields.target_name}&session_id=${__data.fields.session_id}&plan_handle=${__data.fields.plan_handle}",
+                    "targetBlank": false
+                  }
+                ]
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "login_name"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 140
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "host_name"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 120
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "program_name"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 180
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "status"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 90
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "wait_type"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 140
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "user_objects_mb"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 130
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              },
+              {
+                "id": "unit",
+                "value": "mbytes"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "internal_objects_mb"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 150
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              },
+              {
+                "id": "unit",
+                "value": "mbytes"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "total_tempdb_mb"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 130
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              },
+              {
+                "id": "unit",
+                "value": "mbytes"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 256
+                    },
+                    {
+                      "color": "red",
+                      "value": 1024
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "query_snippet"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 320
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "plan_handle"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 180
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "request_id"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 90
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      }
+    },
+    {
+      "id": 20,
+      "type": "table",
+      "title": "Active Version Store Transactions",
+      "description": "sys.dm_tran_active_snapshot_database_transactions joined to sessions and requests. Catches forgotten RCSI / snapshot transactions and Always On readable-secondary readers pinning the version store. elapsed_time_seconds turns orange at 10 minutes and red at 30 minutes.",
+      "datasource": {
+        "type": "mssql",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 24,
+        "x": 0,
+        "y": 76
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "mssql",
+            "uid": "${ds}"
+          },
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true,
+          "rawSql": "-- Active snapshot / RCSI transactions pinning the TempDB version store,\n-- including forgotten sessions and Always On readable-secondary readers.\nSET NOCOUNT ON;\nSELECT TOP (100)\n    t.session_id,\n    t.elapsed_time_seconds,\n    t.is_snapshot,\n    t.max_version_chain_traversed,\n    s.login_name,\n    s.host_name,\n    s.program_name,\n    COALESCE(r.status, s.status) AS status,\n    LEFT(REPLACE(REPLACE(COALESCE(txt.text, recent.text, N''), CHAR(13), N' '), CHAR(10), N' '), 400) AS query_snippet\nFROM sys.dm_tran_active_snapshot_database_transactions AS t\nLEFT JOIN sys.dm_exec_sessions AS s ON s.session_id = t.session_id\nLEFT JOIN sys.dm_exec_requests AS r ON r.session_id = t.session_id\nOUTER APPLY sys.dm_exec_sql_text(r.sql_handle) AS txt\nOUTER APPLY sys.dm_exec_sql_text(s.most_recent_sql_handle) AS recent\nORDER BY t.elapsed_time_seconds DESC;\n",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true,
+            "inspect": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "session_id"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 90
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "elapsed_time_seconds"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 160
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              },
+              {
+                "id": "unit",
+                "value": "s"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 600
+                    },
+                    {
+                      "color": "red",
+                      "value": 1800
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "is_snapshot"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 110
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "max_version_chain_traversed"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 200
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "login_name"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 140
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "host_name"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 120
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "program_name"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 180
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "status"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 90
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "query_snippet"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 360
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      }
+    },
+    {
+      "id": 21,
+      "type": "timeseries",
+      "title": "TempDB Allocation Contention Waits",
+      "description": "Prometheus trend of tasks waiting on PAGELATCH_* for tempdb PFS, GAM or SGAM pages (mssql_tempdb_allocation_contention_waits).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 85
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "mssql_tempdb_allocation_contention_waits{target=~\"$target\"}",
+          "legendFormat": "{{target}} PFS/GAM/SGAM waiters",
+          "refId": "A",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 20,
+            "showPoints": "never",
+            "spanNulls": true
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 5
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 22,
+      "type": "table",
+      "title": "TempDB PAGELATCH Waiters (2:*:*)",
+      "description": "Live PAGELATCH_UP / PAGELATCH_EX / PAGELATCH_SH waits on tempdb pages, with page-type decoding: PFS, GAM, SGAM or Data/Index. Allocation contention is the PFS/GAM/SGAM rows.",
+      "datasource": {
+        "type": "mssql",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 85
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "mssql",
+            "uid": "${ds}"
+          },
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true,
+          "rawSql": "-- Live PAGELATCH waits on tempdb (database_id 2). Page type is decoded from\n-- the page id in resource_description (2:file:page).\nSET NOCOUNT ON;\nSELECT TOP (100)\n    wt.session_id,\n    wt.wait_type,\n    wt.wait_duration_ms,\n    wt.resource_description,\n    p.file_id,\n    p.page_id,\n    CASE\n        WHEN p.page_id IS NULL THEN N'Data/Index'\n        WHEN p.page_id = 1 OR (p.page_id > 0 AND p.page_id % 8088 = 0) THEN N'PFS'\n        WHEN p.page_id = 2 OR (p.page_id > 0 AND p.page_id % 511232 = 0) THEN N'GAM'\n        WHEN p.page_id = 3 OR (p.page_id > 3 AND p.page_id % 511232 = 1) THEN N'SGAM'\n        ELSE N'Data/Index'\n    END AS page_type,\n    s.login_name,\n    s.host_name,\n    s.program_name,\n    COALESCE(r.status, s.status) AS status,\n    LEFT(REPLACE(REPLACE(COALESCE(txt.text, recent.text, N''), CHAR(13), N' '), CHAR(10), N' '), 400) AS query_snippet\nFROM sys.dm_os_waiting_tasks AS wt\nCROSS APPLY (\n    SELECT LTRIM(RTRIM(LEFT(wt.resource_description,\n                            CHARINDEX(N' ', wt.resource_description + N' ') - 1))) AS res\n) AS rsrc\nCROSS APPLY (\n    SELECT\n        TRY_CAST(\n            CASE\n                WHEN CHARINDEX(N':', rsrc.res) = 0 THEN NULL\n                ELSE SUBSTRING(\n                    rsrc.res,\n                    CHARINDEX(N':', rsrc.res) + 1,\n                    CASE WHEN CHARINDEX(N':', rsrc.res, CHARINDEX(N':', rsrc.res) + 1) = 0 THEN 20\n                         ELSE CHARINDEX(N':', rsrc.res, CHARINDEX(N':', rsrc.res) + 1)\n                              - CHARINDEX(N':', rsrc.res) - 1\n                    END)\n            END AS int) AS file_id,\n        TRY_CAST(\n            CASE\n                WHEN CHARINDEX(N':', rsrc.res) = 0 THEN NULL\n                WHEN CHARINDEX(N':', rsrc.res, CHARINDEX(N':', rsrc.res) + 1) = 0 THEN NULL\n                ELSE SUBSTRING(\n                    rsrc.res,\n                    CHARINDEX(N':', rsrc.res, CHARINDEX(N':', rsrc.res) + 1) + 1,\n                    20)\n            END AS int) AS page_id\n) AS p\nLEFT JOIN sys.dm_exec_sessions AS s ON s.session_id = wt.session_id\nLEFT JOIN sys.dm_exec_requests AS r ON r.session_id = wt.session_id\nOUTER APPLY sys.dm_exec_sql_text(r.sql_handle) AS txt\nOUTER APPLY sys.dm_exec_sql_text(s.most_recent_sql_handle) AS recent\nWHERE wt.wait_type LIKE N'PAGELATCH_%'\n  AND wt.resource_description LIKE N'2:%'\nORDER BY wt.wait_duration_ms DESC;\n",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true,
+            "inspect": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "session_id"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 80
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "wait_type"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 120
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "wait_duration_ms"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 120
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              },
+              {
+                "id": "unit",
+                "value": "ms"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "resource_description"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 130
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "file_id"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 70
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "page_id"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 80
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "page_type"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 100
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "PFS": {
+                        "text": "PFS",
+                        "color": "red",
+                        "index": 0
+                      },
+                      "GAM": {
+                        "text": "GAM",
+                        "color": "red",
+                        "index": 1
+                      },
+                      "SGAM": {
+                        "text": "SGAM",
+                        "color": "red",
+                        "index": 2
+                      },
+                      "Data/Index": {
+                        "text": "Data/Index",
+                        "color": "orange",
+                        "index": 3
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "login_name"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 120
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "host_name"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 110
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "program_name"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 140
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "status"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 80
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "query_snippet"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 220
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
               }
             ]
           }

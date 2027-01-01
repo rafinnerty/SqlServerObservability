@@ -100,9 +100,13 @@ WHERE d.database_id > 4                 -- skip master, tempdb, model, msdb (han
   AND DATABASEPROPERTYEX(d.name, 'Updateability') = N'READ_WRITE';
 
 -- tempdb is recreated at every restart, so a user there would not survive.
--- tempdb.sys.dm_db_file_space_usage needs VIEW SERVER STATE (2019 and earlier) or
--- VIEW SERVER PERFORMANCE STATE (2022+), both covered by step 3, plus access to
--- tempdb, which every login has.
+-- CONNECT ANY DATABASE (step 3) lets sql_exporter_mon enter tempdb on every
+-- start. VIEW SERVER STATE covers tempdb.sys.dm_db_file_space_usage,
+-- dm_db_session_space_usage, dm_db_task_space_usage, sys.dm_os_waiting_tasks
+-- and sys.dm_tran_active_snapshot_database_transactions (VIEW SERVER PERFORMANCE
+-- STATE on SQL Server 2022+ is included in VIEW SERVER STATE). No extra tempdb
+-- grant is required, and none would persist across a restart. Every login can
+-- already connect to tempdb even without CONNECT ANY DATABASE.
 
 IF @sql <> N''
     EXEC sys.sp_executesql @sql;
@@ -192,6 +196,19 @@ LEFT JOIN sys.database_permissions AS perm
        ON perm.grantee_principal_id = dp.principal_id
       AND perm.class = 1
 WHERE dp.name = N'sql_exporter_mon';
+GO
+
+-- tempdb access check. Runs as sql_exporter_mon so a missing VIEW SERVER STATE
+-- or CONNECT ANY DATABASE grant fails here instead of at the first scrape.
+-- Safe to re-run: read-only DMV probes, no objects created in tempdb.
+EXECUTE AS LOGIN = N'sql_exporter_mon';
+SELECT
+    HAS_PERMS_BY_NAME(NULL, NULL, 'VIEW SERVER STATE')     AS view_server_state,
+    HAS_PERMS_BY_NAME(NULL, NULL, 'CONNECT ANY DATABASE')  AS connect_any_database,
+    (SELECT COUNT(*) FROM tempdb.sys.dm_db_file_space_usage) AS tempdb_file_space_rows,
+    (SELECT COUNT(*) FROM sys.dm_tran_active_snapshot_database_transactions) AS snapshot_txn_rows,
+    (SELECT COUNT(*) FROM sys.dm_os_waiting_tasks WHERE resource_description LIKE N'2:%') AS tempdb_wait_rows;
+REVERT;
 GO
 -- 7. Lightweight Extended Events session for failed logins (18456/18452) and critical errors (Sev 17+, 823/824/825, 9002, 1105, 701, 1205)
 --    Captures SQL Auth failed logins (Sev 14) which system_health and RING_BUFFER_SECURITY_ERROR do not record,

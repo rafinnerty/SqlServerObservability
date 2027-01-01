@@ -48,6 +48,7 @@ CATEGORY_ORDER = [
     "Daily Checks: Instance",
     "Daily Checks: SQL Agent",
     "Query Store",
+    "TempDB & Version Store",
 ]
 GROUP_NAMES = {
     "Availability": "sql-server-availability",
@@ -61,12 +62,13 @@ GROUP_NAMES = {
     "Daily Checks: Instance": "sql-server-daily-checks-instance",
     "Daily Checks: SQL Agent": "sql-server-daily-checks-agent",
     "Query Store": "sql-server-query-store",
+    "TempDB & Version Store": "sql-server-tempdb",
 }
 GROUP_ORDER = ["sql-server-availability", "sql-server-capacity-reliability", "sql-server-security",
                "sql-server-daily-checks-backups", "sql-server-daily-checks-integrity",
                "sql-server-daily-checks-database-health", "sql-server-daily-checks-security",
                "sql-server-daily-checks-instance", "sql-server-daily-checks-agent",
-               "sql-server-query-store"]
+               "sql-server-query-store", "sql-server-tempdb"]
 
 ELEVATED_NOTE = "Run scripts/enable-elevated-checks.sql for cert-signed error log / DBCC DBINFO fallback"
 
@@ -272,6 +274,28 @@ ALERT_CATALOG: list[dict] = [
           '{{ .Labels.target }}/{{ .Labels.db }}: Query Store storage is {{ printf "%.0f" .Values.A.Value }}% used',
           "Query Store is using more of max_storage_size_mb than the configured threshold (85% by default). When it fills, Query Store switches to READ_ONLY and stops capturing. Raise MAX_STORAGE_SIZE_MB, shorten CLEANUP_POLICY, or clear old data.",
           enabled=True, threshold_help="Alerts when Query Store storage used % is above this value."),
+
+    # ------------------------------------------------------------- TempDB & Version Store
+    _rule("sqlobs-tempdb-space-high", "TempDB space high", "TempDB & Version Store",
+          "max by (target) (mssql_tempdb_space_used_percent)", "gt", 85, "% used", "5m", "warning",
+          '{{ .Labels.target }}: TempDB is {{ printf "%.0f" .Values.A.Value }}% allocated',
+          "TempDB data files are more allocated than the configured threshold (85% by default). Open the DBs & Storage tab, check user objects, internal objects and the version store, and look for sessions holding TempDB space. Add or grow equally sized TempDB data files if the instance is genuinely out of room.",
+          enabled=True, threshold_help="Alerts when TempDB allocated % is above this value."),
+    _rule("sqlobs-tempdb-version-store-high", "TempDB version store high", "TempDB & Version Store",
+          "max by (target) (mssql_tempdb_version_store_mb)", "gt", 2048, "MB", "10m", "warning",
+          '{{ .Labels.target }}: TempDB version store is {{ printf "%.0f" .Values.A.Value }} MB',
+          "The TempDB version store is larger than the configured threshold (2048 MB by default). Long-running RCSI, snapshot or Always On readable-secondary transactions pin old row versions. Open Active Version Store Transactions on the DBs & Storage tab.",
+          enabled=True, threshold_help="Alerts when the TempDB version store is above this many MB."),
+    _rule("sqlobs-tempdb-version-store-long-txn", "TempDB version store long transaction", "TempDB & Version Store",
+          "max by (target) (mssql_tempdb_longest_version_store_txn_seconds)", "gt", 1800, "seconds", "5m", "warning",
+          '{{ .Labels.target }}: a snapshot / RCSI transaction has been open for {{ printf "%.0f" .Values.A.Value }} seconds',
+          "An active snapshot or RCSI transaction has been pinning the version store longer than the configured threshold (1800 seconds = 30 minutes by default). Forgotten transactions, long reports on a readable secondary, and uncommitted snapshot sessions are the usual causes. See Active Version Store Transactions on the DBs & Storage tab.",
+          enabled=True, threshold_help="Alerts when the oldest version-store transaction is older than this many seconds."),
+    _rule("sqlobs-tempdb-allocation-contention", "TempDB allocation contention", "TempDB & Version Store",
+          "max by (target) (mssql_tempdb_allocation_contention_waits)", "gt", 5, "waiters", "2m", "warning",
+          '{{ .Labels.target }}: {{ printf "%.0f" .Values.A.Value }} task(s) waiting on TempDB PFS/GAM/SGAM page latches',
+          "More tasks than the configured threshold (5 by default) are waiting on PAGELATCH_* for TempDB PFS, GAM or SGAM pages (resource 2:*:*). Add equally sized TempDB data files (one per logical CPU up to 8), keep autogrowth identical, and check the allocation-contention panels on the DBs & Storage tab.",
+          enabled=True, threshold_help="Alerts when the number of TempDB PFS/GAM/SGAM waiters is above this value."),
 ]
 
 CATALOG_BY_UID = {r["uid"]: r for r in ALERT_CATALOG}
