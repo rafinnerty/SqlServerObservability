@@ -80,7 +80,17 @@ queries:
             AND d.database_id > 4
             AND d.source_database_id IS NULL
             AND d.name NOT LIKE N'### TEST RESTORE ###%'
-            AND HAS_DBACCESS(d.name) = 1;
+            AND HAS_DBACCESS(d.name) = 1
+            AND NOT EXISTS (
+                SELECT 1
+                FROM sys.dm_hadr_database_replica_states AS drs
+                INNER JOIN sys.availability_replicas AS ar
+                        ON ar.replica_id = drs.replica_id
+                WHERE drs.database_id = d.database_id
+                  AND drs.is_local = 1
+                  AND ISNULL(drs.is_primary_replica, 0) = 0
+                  AND ar.secondary_role_allow_connections_desc = N'NO'
+            );
 
       OPEN dbs;
       FETCH NEXT FROM dbs INTO @db;
