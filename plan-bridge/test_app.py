@@ -1568,12 +1568,21 @@ class TempdbDeepDiveTests(unittest.TestCase):
         self.assertIn("LEFT JOIN sys.dm_exec_requests", session_sql)
         self.assertIn("Analyze Live Plan", session_sql)
         version = [p for p in dash["panels"] if p.get("title") == "Active Version Store Transactions"][0]
-        self.assertIn("sys.dm_tran_active_snapshot_database_transactions", version["targets"][0]["rawSql"])
+        version_sql = version["targets"][0]["rawSql"]
+        self.assertIn("sys.dm_tran_active_snapshot_database_transactions", version_sql)
         waiters = [p for p in dash["panels"] if p.get("title") == "TempDB PAGELATCH Waiters (2:*:*)"][0]
         wait_sql = waiters["targets"][0]["rawSql"]
         self.assertIn("PAGELATCH_", wait_sql)
         self.assertIn("2:%", wait_sql)
         self.assertIn("PFS", wait_sql)
+        # most_recent_sql_handle lives on sys.dm_exec_connections, not sessions.
+        # TOP (1) keeps MARS sessions from duplicating rows.
+        for sql in (session_sql, version_sql, wait_sql):
+            self.assertNotIn("s.most_recent_sql_handle", sql)
+            self.assertIn("sys.dm_exec_connections", sql)
+            self.assertIn("SELECT TOP (1) c.most_recent_sql_handle", sql)
+            self.assertIn("ORDER BY c.connect_time DESC", sql)
+            self.assertIn("conn.most_recent_sql_handle", sql)
         used = [p for p in dash["panels"] if p.get("title") == "TempDB Used %"][0]
         steps = used["fieldConfig"]["defaults"]["thresholds"]["steps"]
         self.assertEqual([(s["color"], s["value"]) for s in steps],
