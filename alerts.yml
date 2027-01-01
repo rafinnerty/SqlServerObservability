@@ -218,3 +218,30 @@ alerts:
     severity: warning
     for: 1m
     threshold: 60
+
+  # ---- Query Store -----------------------------------------------------------
+  # Query Store plan regression / flip: alerts when value > threshold (queries)
+  sqlobs-qs-plan-regression:
+    enabled: true
+    severity: warning
+    for: 5m
+    threshold: 0
+  # Query Store forced plan failed: alerts when value > threshold (plans)
+  sqlobs-qs-force-plan-failed:
+    enabled: true
+    severity: warning
+    for: 5m
+    threshold: 0
+  # Query Store READ_ONLY or ERROR: alerts when value > threshold
+  sqlobs-qs-read-only:
+    enabled: true
+    severity: warning
+    for: 5m
+    threshold: 0
+  # Query Store storage high: alerts when value > threshold (% used)
+  sqlobs-qs-storage-high:
+    enabled: true
+    severity: warning
+    for: 10m
+    threshold: 85
+

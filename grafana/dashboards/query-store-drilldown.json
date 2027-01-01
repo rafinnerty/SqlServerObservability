@@ -1,7 +1,7 @@
 {
   "uid": "query-store-drilldown",
   "title": "Query Store & Plan Analyzer",
-  "description": "Top N Query Store queries, performance trends and multi-plan checks. Click a plan_id or the Analyze link to open that plan in plan_visualizer_v4 (plan-bridge on port 8080).",
+  "description": "Query Store KPIs, flipped/regressed plans, forced-plan failures, Query Store health and capacity, wait categories, parameter-sniffing suspects, spills / memory grants and aborted executions. Click a plan_id or the Analyze link to open that plan in plan_visualizer_v4 (plan-bridge on port 8080).",
   "tags": [
     "sql-server",
     "query-store",
@@ -182,8 +182,8 @@
           "type": "mssql",
           "uid": "${ds}"
         },
-        "definition": "SELECT name FROM sys.databases WHERE is_query_store_on = 1 AND state = 0 ORDER BY name",
-        "query": "SELECT name FROM sys.databases WHERE is_query_store_on = 1 AND state = 0 ORDER BY name",
+        "definition": "SELECT d.name\nFROM sys.databases AS d\nWHERE d.is_query_store_on = 1\n  AND d.state = 0\n  AND HAS_DBACCESS(d.name) = 1\n  AND NOT EXISTS (\n        SELECT 1\n        FROM sys.dm_hadr_database_replica_states AS drs\n        INNER JOIN sys.availability_replicas AS ar\n                ON ar.replica_id = drs.replica_id\n        WHERE drs.database_id = d.database_id\n          AND drs.is_local = 1\n          AND ISNULL(drs.is_primary_replica, 0) = 0\n          AND ar.secondary_role_allow_connections_desc = N'NO'\n  )\nORDER BY d.name",
+        "query": "SELECT d.name\nFROM sys.databases AS d\nWHERE d.is_query_store_on = 1\n  AND d.state = 0\n  AND HAS_DBACCESS(d.name) = 1\n  AND NOT EXISTS (\n        SELECT 1\n        FROM sys.dm_hadr_database_replica_states AS drs\n        INNER JOIN sys.availability_replicas AS ar\n                ON ar.replica_id = drs.replica_id\n        WHERE drs.database_id = d.database_id\n          AND drs.is_local = 1\n          AND ISNULL(drs.is_primary_replica, 0) = 0\n          AND ar.secondary_role_allow_connections_desc = N'NO'\n  )\nORDER BY d.name",
         "refresh": 1,
         "sort": 1,
         "includeAll": false,
@@ -266,8 +266,8 @@
           "type": "mssql",
           "uid": "${ds}"
         },
-        "definition": "DECLARE @db sysname = ${database:sqlstring};\nIF @db IS NULL OR NOT EXISTS (SELECT 1 FROM sys.databases WHERE name = @db AND is_query_store_on = 1 AND state = 0)\nBEGIN\n    SELECT CAST(NULL AS nvarchar(30)) AS query_id WHERE 1 = 0;\n    RETURN;\nEND;\nDECLARE @sql nvarchar(max) = N'\nSELECT CAST(q.query_id AS nvarchar(30)) AS query_id\nFROM ' + QUOTENAME(@db) + N'.sys.query_store_query AS q\nORDER BY q.query_id;';\nEXEC sys.sp_executesql @sql;\n",
-        "query": "DECLARE @db sysname = ${database:sqlstring};\nIF @db IS NULL OR NOT EXISTS (SELECT 1 FROM sys.databases WHERE name = @db AND is_query_store_on = 1 AND state = 0)\nBEGIN\n    SELECT CAST(NULL AS nvarchar(30)) AS query_id WHERE 1 = 0;\n    RETURN;\nEND;\nDECLARE @sql nvarchar(max) = N'\nSELECT CAST(q.query_id AS nvarchar(30)) AS query_id\nFROM ' + QUOTENAME(@db) + N'.sys.query_store_query AS q\nORDER BY q.query_id;';\nEXEC sys.sp_executesql @sql;\n",
+        "definition": "DECLARE @db sysname = ${database:sqlstring};\nIF @db IS NULL\n   OR HAS_DBACCESS(@db) <> 1\n   OR NOT EXISTS (SELECT 1 FROM sys.databases WHERE name = @db AND is_query_store_on = 1 AND state = 0)\n   OR EXISTS (\n        SELECT 1\n        FROM sys.databases AS d\n        INNER JOIN sys.dm_hadr_database_replica_states AS drs\n                ON drs.database_id = d.database_id AND drs.is_local = 1\n        INNER JOIN sys.availability_replicas AS ar\n                ON ar.replica_id = drs.replica_id\n        WHERE d.name = @db\n          AND ISNULL(drs.is_primary_replica, 0) = 0\n          AND ar.secondary_role_allow_connections_desc = N'NO'\n   )\nBEGIN\n    SELECT CAST(NULL AS nvarchar(30)) AS query_id WHERE 1 = 0;\n    RETURN;\nEND;\nDECLARE @sql nvarchar(max) = N'\nSELECT CAST(q.query_id AS nvarchar(30)) AS query_id\nFROM ' + QUOTENAME(@db) + N'.sys.query_store_query AS q\nORDER BY q.query_id;';\nEXEC sys.sp_executesql @sql;\n",
+        "query": "DECLARE @db sysname = ${database:sqlstring};\nIF @db IS NULL\n   OR HAS_DBACCESS(@db) <> 1\n   OR NOT EXISTS (SELECT 1 FROM sys.databases WHERE name = @db AND is_query_store_on = 1 AND state = 0)\n   OR EXISTS (\n        SELECT 1\n        FROM sys.databases AS d\n        INNER JOIN sys.dm_hadr_database_replica_states AS drs\n                ON drs.database_id = d.database_id AND drs.is_local = 1\n        INNER JOIN sys.availability_replicas AS ar\n                ON ar.replica_id = drs.replica_id\n        WHERE d.name = @db\n          AND ISNULL(drs.is_primary_replica, 0) = 0\n          AND ar.secondary_role_allow_connections_desc = N'NO'\n   )\nBEGIN\n    SELECT CAST(NULL AS nvarchar(30)) AS query_id WHERE 1 = 0;\n    RETURN;\nEND;\nDECLARE @sql nvarchar(max) = N'\nSELECT CAST(q.query_id AS nvarchar(30)) AS query_id\nFROM ' + QUOTENAME(@db) + N'.sys.query_store_query AS q\nORDER BY q.query_id;';\nEXEC sys.sp_executesql @sql;\n",
         "refresh": 1,
         "sort": 3,
         "includeAll": true,
@@ -279,10 +279,889 @@
           "selected": true
         },
         "hide": 0
+      },
+      {
+        "name": "baseline_days",
+        "label": "Baseline days",
+        "type": "custom",
+        "query": "7,14,30",
+        "options": [
+          {
+            "text": "7",
+            "value": "7",
+            "selected": false
+          },
+          {
+            "text": "14",
+            "value": "14",
+            "selected": true
+          },
+          {
+            "text": "30",
+            "value": "30",
+            "selected": false
+          }
+        ],
+        "current": {
+          "text": "14",
+          "value": "14",
+          "selected": true
+        },
+        "includeAll": false,
+        "multi": false,
+        "hide": 0
       }
     ]
   },
   "panels": [
+    {
+      "id": 10,
+      "type": "stat",
+      "title": "Regressed / Flipped Plans",
+      "description": "Queries in the selected database whose dominant plan in the dashboard time range is at least 2.5x slower than the best plan over the baseline window.",
+      "datasource": {
+        "type": "mssql",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "h": 3,
+        "w": 4,
+        "x": 0,
+        "y": 0
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "mssql",
+            "uid": "${ds}"
+          },
+          "rawSql": "DECLARE @db sysname = ${database:sqlstring};\nDECLARE @from datetimeoffset = CAST($__timeFrom() AS datetimeoffset);\nDECLARE @to   datetimeoffset = CAST($__timeTo() AS datetimeoffset);\nDECLARE @baseline_days int = TRY_CONVERT(int, ${baseline_days:sqlstring});\nIF @baseline_days IS NULL OR @baseline_days < 1 OR @baseline_days > 90 SET @baseline_days = 14;\n\nIF @db IS NULL\n   OR HAS_DBACCESS(@db) <> 1\n   OR NOT EXISTS (SELECT 1 FROM sys.databases WHERE name = @db AND is_query_store_on = 1 AND state = 0)\n   OR EXISTS (\n        SELECT 1\n        FROM sys.databases AS d\n        INNER JOIN sys.dm_hadr_database_replica_states AS drs\n                ON drs.database_id = d.database_id AND drs.is_local = 1\n        INNER JOIN sys.availability_replicas AS ar\n                ON ar.replica_id = drs.replica_id\n        WHERE d.name = @db\n          AND ISNULL(drs.is_primary_replica, 0) = 0\n          AND ar.secondary_role_allow_connections_desc = N'NO'\n   )\nBEGIN\n    SELECT CAST(0 AS int) AS regressed_plans;\n    RETURN;\nEND;\n\n\nDECLARE @sql nvarchar(max) = N'\n;WITH recent_per_plan AS (\n    SELECT p.query_id, p.plan_id,\n           SUM(rs.count_executions) AS executions,\n           SUM(rs.avg_duration * rs.count_executions) / NULLIF(SUM(rs.count_executions), 0) AS avg_duration\n    FROM ' + QUOTENAME(@db) + N'.sys.query_store_runtime_stats AS rs\n    INNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_runtime_stats_interval AS rsi\n        ON rsi.runtime_stats_interval_id = rs.runtime_stats_interval_id\n    INNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_plan AS p ON p.plan_id = rs.plan_id\n    WHERE rsi.start_time < @to AND rsi.end_time > @from AND rs.execution_type = 0\n    GROUP BY p.query_id, p.plan_id\n),\nrecent_dom AS (\n    SELECT query_id, plan_id, executions, avg_duration,\n           ROW_NUMBER() OVER (PARTITION BY query_id ORDER BY executions DESC, avg_duration DESC) AS rn\n    FROM recent_per_plan\n),\nbaseline_per_plan AS (\n    SELECT p.query_id, p.plan_id,\n           SUM(rs.count_executions) AS executions,\n           SUM(rs.avg_duration * rs.count_executions) / NULLIF(SUM(rs.count_executions), 0) AS avg_duration\n    FROM ' + QUOTENAME(@db) + N'.sys.query_store_runtime_stats AS rs\n    INNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_runtime_stats_interval AS rsi\n        ON rsi.runtime_stats_interval_id = rs.runtime_stats_interval_id\n    INNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_plan AS p ON p.plan_id = rs.plan_id\n    WHERE rsi.start_time >= DATEADD(day, -@baseline_days, SYSUTCDATETIME())\n      AND rs.execution_type = 0\n    GROUP BY p.query_id, p.plan_id\n    HAVING SUM(rs.count_executions) >= 3\n),\nbest AS (\n    SELECT query_id, plan_id, avg_duration,\n           ROW_NUMBER() OVER (PARTITION BY query_id ORDER BY avg_duration ASC, executions DESC) AS rn\n    FROM baseline_per_plan\n)\nSELECT CAST(COUNT(*) AS int) AS regressed_plans\nFROM recent_dom AS r\nINNER JOIN best AS b ON b.query_id = r.query_id AND b.rn = 1\nWHERE r.rn = 1\n  AND r.executions >= 3\n  AND r.avg_duration >= 1000\n  AND b.avg_duration > 0\n  AND r.avg_duration >= b.avg_duration * 2.5;';\nEXEC sys.sp_executesql @sql,\n     N'@from datetimeoffset, @to datetimeoffset, @baseline_days int',\n     @from = @from, @to = @to, @baseline_days = @baseline_days;\n",
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 5
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "n/a",
+                  "color": "text"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "auto",
+        "justifyMode": "auto",
+        "wideLayout": true,
+        "showPercentChange": false
+      }
+    },
+    {
+      "id": 11,
+      "type": "stat",
+      "title": "Failed Forced Plans",
+      "description": "Plans in the selected database with force_failure_count > 0.",
+      "datasource": {
+        "type": "mssql",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "h": 3,
+        "w": 4,
+        "x": 4,
+        "y": 0
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "mssql",
+            "uid": "${ds}"
+          },
+          "rawSql": "DECLARE @db sysname = ${database:sqlstring};\nDECLARE @from datetimeoffset = CAST($__timeFrom() AS datetimeoffset);\nDECLARE @to   datetimeoffset = CAST($__timeTo() AS datetimeoffset);\nDECLARE @baseline_days int = TRY_CONVERT(int, ${baseline_days:sqlstring});\nIF @baseline_days IS NULL OR @baseline_days < 1 OR @baseline_days > 90 SET @baseline_days = 14;\n\nIF @db IS NULL\n   OR HAS_DBACCESS(@db) <> 1\n   OR NOT EXISTS (SELECT 1 FROM sys.databases WHERE name = @db AND is_query_store_on = 1 AND state = 0)\n   OR EXISTS (\n        SELECT 1\n        FROM sys.databases AS d\n        INNER JOIN sys.dm_hadr_database_replica_states AS drs\n                ON drs.database_id = d.database_id AND drs.is_local = 1\n        INNER JOIN sys.availability_replicas AS ar\n                ON ar.replica_id = drs.replica_id\n        WHERE d.name = @db\n          AND ISNULL(drs.is_primary_replica, 0) = 0\n          AND ar.secondary_role_allow_connections_desc = N'NO'\n   )\nBEGIN\n    SELECT CAST(0 AS int) AS failed_forced_plans;\n    RETURN;\nEND;\n\n\nDECLARE @sql nvarchar(max) = N'\nSELECT CAST(COUNT(*) AS int) AS failed_forced_plans\nFROM ' + QUOTENAME(@db) + N'.sys.query_store_plan AS p\nWHERE p.force_failure_count > 0;';\nEXEC sys.sp_executesql @sql;\n",
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "n/a",
+                  "color": "text"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "auto",
+        "justifyMode": "auto",
+        "wideLayout": true,
+        "showPercentChange": false
+      }
+    },
+    {
+      "id": 12,
+      "type": "stat",
+      "title": "Forced Plans",
+      "description": "Plans currently forced in the selected database (is_forced_plan = 1).",
+      "datasource": {
+        "type": "mssql",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "h": 3,
+        "w": 4,
+        "x": 8,
+        "y": 0
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "mssql",
+            "uid": "${ds}"
+          },
+          "rawSql": "DECLARE @db sysname = ${database:sqlstring};\nDECLARE @from datetimeoffset = CAST($__timeFrom() AS datetimeoffset);\nDECLARE @to   datetimeoffset = CAST($__timeTo() AS datetimeoffset);\nDECLARE @baseline_days int = TRY_CONVERT(int, ${baseline_days:sqlstring});\nIF @baseline_days IS NULL OR @baseline_days < 1 OR @baseline_days > 90 SET @baseline_days = 14;\n\nIF @db IS NULL\n   OR HAS_DBACCESS(@db) <> 1\n   OR NOT EXISTS (SELECT 1 FROM sys.databases WHERE name = @db AND is_query_store_on = 1 AND state = 0)\n   OR EXISTS (\n        SELECT 1\n        FROM sys.databases AS d\n        INNER JOIN sys.dm_hadr_database_replica_states AS drs\n                ON drs.database_id = d.database_id AND drs.is_local = 1\n        INNER JOIN sys.availability_replicas AS ar\n                ON ar.replica_id = drs.replica_id\n        WHERE d.name = @db\n          AND ISNULL(drs.is_primary_replica, 0) = 0\n          AND ar.secondary_role_allow_connections_desc = N'NO'\n   )\nBEGIN\n    SELECT CAST(0 AS int) AS forced_plans;\n    RETURN;\nEND;\n\n\nDECLARE @sql nvarchar(max) = N'\nSELECT CAST(COUNT(*) AS int) AS forced_plans\nFROM ' + QUOTENAME(@db) + N'.sys.query_store_plan AS p\nWHERE p.is_forced_plan = 1;';\nEXEC sys.sp_executesql @sql;\n",
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "blue",
+                "value": 1
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "n/a",
+                  "color": "text"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "auto",
+        "justifyMode": "auto",
+        "wideLayout": true,
+        "showPercentChange": false
+      }
+    },
+    {
+      "id": 13,
+      "type": "stat",
+      "title": "QS READ_ONLY / Error DBs",
+      "description": "User databases on this instance whose Query Store actual_state is READ_ONLY or ERROR, or differs from desired_state.",
+      "datasource": {
+        "type": "mssql",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "h": 3,
+        "w": 4,
+        "x": 12,
+        "y": 0
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "mssql",
+            "uid": "${ds}"
+          },
+          "rawSql": "\nSET NOCOUNT ON;\nDECLARE @db sysname;\nDECLARE @sql nvarchar(max);\nDECLARE @n int = 0;\nDECLARE @flag int;\nDECLARE dbs CURSOR LOCAL FAST_FORWARD FOR\n    SELECT d.name\n    FROM sys.databases AS d\n    WHERE d.state = 0 AND d.database_id > 4 AND d.source_database_id IS NULL\n      AND HAS_DBACCESS(d.name) = 1;\nOPEN dbs;\nFETCH NEXT FROM dbs INTO @db;\nWHILE @@FETCH_STATUS = 0\nBEGIN\n\n    IF EXISTS (\n        SELECT 1\n        FROM sys.databases AS d\n        INNER JOIN sys.dm_hadr_database_replica_states AS drs\n                ON drs.database_id = d.database_id AND drs.is_local = 1\n        INNER JOIN sys.availability_replicas AS ar\n                ON ar.replica_id = drs.replica_id\n        WHERE d.name = @db\n          AND ISNULL(drs.is_primary_replica, 0) = 0\n          AND ar.secondary_role_allow_connections_desc = N'NO'\n    )\n    BEGIN\n        FETCH NEXT FROM dbs INTO @db;\n        CONTINUE;\n    END\n    SET @flag = 0;\n    BEGIN TRY\n        SET @sql = N'SELECT @flag = CASE WHEN o.actual_state <> o.desired_state OR o.actual_state_desc IN (N''READ_ONLY'', N''ERROR'') THEN 1 ELSE 0 END\nFROM ' + QUOTENAME(@db) + N'.sys.database_query_store_options AS o;';\n        EXEC sys.sp_executesql @sql, N'@flag int OUTPUT', @flag = @flag OUTPUT;\n        SET @n += ISNULL(@flag, 0);\n    END TRY\n    BEGIN CATCH\n    END CATCH\n    FETCH NEXT FROM dbs INTO @db;\nEND\nCLOSE dbs; DEALLOCATE dbs;\nSELECT @n AS readonly_or_error_dbs;\n",
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "n/a",
+                  "color": "text"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "auto",
+        "justifyMode": "auto",
+        "wideLayout": true,
+        "showPercentChange": false
+      }
+    },
+    {
+      "id": 14,
+      "type": "stat",
+      "title": "Max QS Storage %",
+      "description": "Highest Query Store storage utilisation among user databases on this instance.",
+      "datasource": {
+        "type": "mssql",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "h": 3,
+        "w": 4,
+        "x": 16,
+        "y": 0
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "mssql",
+            "uid": "${ds}"
+          },
+          "rawSql": "\nSET NOCOUNT ON;\nDECLARE @db sysname;\nDECLARE @sql nvarchar(max);\nDECLARE @max float = 0;\nDECLARE @pct float;\nDECLARE dbs CURSOR LOCAL FAST_FORWARD FOR\n    SELECT d.name\n    FROM sys.databases AS d\n    WHERE d.state = 0 AND d.database_id > 4 AND d.source_database_id IS NULL\n      AND HAS_DBACCESS(d.name) = 1;\nOPEN dbs;\nFETCH NEXT FROM dbs INTO @db;\nWHILE @@FETCH_STATUS = 0\nBEGIN\n\n    IF EXISTS (\n        SELECT 1\n        FROM sys.databases AS d\n        INNER JOIN sys.dm_hadr_database_replica_states AS drs\n                ON drs.database_id = d.database_id AND drs.is_local = 1\n        INNER JOIN sys.availability_replicas AS ar\n                ON ar.replica_id = drs.replica_id\n        WHERE d.name = @db\n          AND ISNULL(drs.is_primary_replica, 0) = 0\n          AND ar.secondary_role_allow_connections_desc = N'NO'\n    )\n    BEGIN\n        FETCH NEXT FROM dbs INTO @db;\n        CONTINUE;\n    END\n    SET @pct = NULL;\n    BEGIN TRY\n        SET @sql = N'SELECT @pct = CASE WHEN o.max_storage_size_mb IS NULL OR o.max_storage_size_mb <= 0 THEN NULL\n            ELSE 100.0 * o.current_storage_size_mb / o.max_storage_size_mb END\nFROM ' + QUOTENAME(@db) + N'.sys.database_query_store_options AS o\nWHERE o.actual_state <> 0 OR o.desired_state <> 0;';\n        EXEC sys.sp_executesql @sql, N'@pct float OUTPUT', @pct = @pct OUTPUT;\n        IF @pct IS NOT NULL AND @pct > @max SET @max = @pct;\n    END TRY\n    BEGIN CATCH\n    END CATCH\n    FETCH NEXT FROM dbs INTO @db;\nEND\nCLOSE dbs; DEALLOCATE dbs;\nSELECT CAST(@max AS decimal(18, 1)) AS max_qs_storage_pct;\n",
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 70
+              },
+              {
+                "color": "red",
+                "value": 85
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "n/a",
+                  "color": "text"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "auto",
+        "justifyMode": "auto",
+        "wideLayout": true,
+        "showPercentChange": false
+      }
+    },
+    {
+      "id": 15,
+      "type": "stat",
+      "title": "Aborted / Timed-Out Executions",
+      "description": "Query Store executions in the selected database and time range with execution_type 3 (aborted) or 4 (exception).",
+      "datasource": {
+        "type": "mssql",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "h": 3,
+        "w": 4,
+        "x": 20,
+        "y": 0
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "mssql",
+            "uid": "${ds}"
+          },
+          "rawSql": "DECLARE @db sysname = ${database:sqlstring};\nDECLARE @from datetimeoffset = CAST($__timeFrom() AS datetimeoffset);\nDECLARE @to   datetimeoffset = CAST($__timeTo() AS datetimeoffset);\nDECLARE @baseline_days int = TRY_CONVERT(int, ${baseline_days:sqlstring});\nIF @baseline_days IS NULL OR @baseline_days < 1 OR @baseline_days > 90 SET @baseline_days = 14;\n\nIF @db IS NULL\n   OR HAS_DBACCESS(@db) <> 1\n   OR NOT EXISTS (SELECT 1 FROM sys.databases WHERE name = @db AND is_query_store_on = 1 AND state = 0)\n   OR EXISTS (\n        SELECT 1\n        FROM sys.databases AS d\n        INNER JOIN sys.dm_hadr_database_replica_states AS drs\n                ON drs.database_id = d.database_id AND drs.is_local = 1\n        INNER JOIN sys.availability_replicas AS ar\n                ON ar.replica_id = drs.replica_id\n        WHERE d.name = @db\n          AND ISNULL(drs.is_primary_replica, 0) = 0\n          AND ar.secondary_role_allow_connections_desc = N'NO'\n   )\nBEGIN\n    SELECT CAST(0 AS bigint) AS aborted_executions;\n    RETURN;\nEND;\n\n\nDECLARE @sql nvarchar(max) = N'\nSELECT CAST(ISNULL(SUM(rs.count_executions), 0) AS bigint) AS aborted_executions\nFROM ' + QUOTENAME(@db) + N'.sys.query_store_runtime_stats AS rs\nINNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_runtime_stats_interval AS rsi\n    ON rsi.runtime_stats_interval_id = rs.runtime_stats_interval_id\nWHERE rsi.start_time < @to AND rsi.end_time > @from\n  AND rs.execution_type IN (3, 4);';\nEXEC sys.sp_executesql @sql, N'@from datetimeoffset, @to datetimeoffset', @from = @from, @to = @to;\n",
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 5
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "n/a",
+                  "color": "text"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "auto",
+        "justifyMode": "auto",
+        "wideLayout": true,
+        "showPercentChange": false
+      }
+    },
+    {
+      "id": 16,
+      "type": "table",
+      "title": "Flipped / Regressed Plans",
+      "description": "Compares each query's dominant plan in the dashboard time range with its best historical plan over Baseline days. regression_factor is recent average duration divided by the best plan's average duration. Click recent_plan_id or best_plan_id to compare the plans in plan_visualizer_v4. Copy force_plan_sql to force the historical best plan.",
+      "datasource": {
+        "type": "mssql",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 24,
+        "x": 0,
+        "y": 3
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "mssql",
+            "uid": "${ds}"
+          },
+          "rawSql": "DECLARE @db sysname = ${database:sqlstring};\nDECLARE @from datetimeoffset = CAST($__timeFrom() AS datetimeoffset);\nDECLARE @to   datetimeoffset = CAST($__timeTo() AS datetimeoffset);\nDECLARE @baseline_days int = TRY_CONVERT(int, ${baseline_days:sqlstring});\nIF @baseline_days IS NULL OR @baseline_days < 1 OR @baseline_days > 90 SET @baseline_days = 14;\n\nIF @db IS NULL\n   OR HAS_DBACCESS(@db) <> 1\n   OR NOT EXISTS (SELECT 1 FROM sys.databases WHERE name = @db AND is_query_store_on = 1 AND state = 0)\n   OR EXISTS (\n        SELECT 1\n        FROM sys.databases AS d\n        INNER JOIN sys.dm_hadr_database_replica_states AS drs\n                ON drs.database_id = d.database_id AND drs.is_local = 1\n        INNER JOIN sys.availability_replicas AS ar\n                ON ar.replica_id = drs.replica_id\n        WHERE d.name = @db\n          AND ISNULL(drs.is_primary_replica, 0) = 0\n          AND ar.secondary_role_allow_connections_desc = N'NO'\n   )\nBEGIN\n    SELECT CAST(NULL AS bigint) AS query_id WHERE 1 = 0;\n    RETURN;\nEND;\n\n\nDECLARE @sql nvarchar(max) = N'\n;WITH recent_per_plan AS (\n    SELECT p.query_id, p.plan_id,\n           SUM(rs.count_executions) AS executions,\n           SUM(rs.avg_duration * rs.count_executions) / NULLIF(SUM(rs.count_executions), 0) / 1000.0 AS avg_duration_ms,\n           SUM(rs.avg_cpu_time * rs.count_executions) / NULLIF(SUM(rs.count_executions), 0) / 1000.0 AS avg_cpu_ms,\n           MAX(CAST(p.is_forced_plan AS int)) AS is_forced_plan,\n           MAX(p.force_failure_count) AS force_failure_count\n    FROM ' + QUOTENAME(@db) + N'.sys.query_store_runtime_stats AS rs\n    INNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_runtime_stats_interval AS rsi\n        ON rsi.runtime_stats_interval_id = rs.runtime_stats_interval_id\n    INNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_plan AS p ON p.plan_id = rs.plan_id\n    WHERE rsi.start_time < @to AND rsi.end_time > @from AND rs.execution_type = 0\n    GROUP BY p.query_id, p.plan_id\n),\nrecent_dom AS (\n    SELECT *, ROW_NUMBER() OVER (PARTITION BY query_id ORDER BY executions DESC, avg_duration_ms DESC) AS rn\n    FROM recent_per_plan\n),\nbaseline_per_plan AS (\n    SELECT p.query_id, p.plan_id,\n           SUM(rs.count_executions) AS executions,\n           SUM(rs.avg_duration * rs.count_executions) / NULLIF(SUM(rs.count_executions), 0) / 1000.0 AS avg_duration_ms,\n           SUM(rs.avg_cpu_time * rs.count_executions) / NULLIF(SUM(rs.count_executions), 0) / 1000.0 AS avg_cpu_ms\n    FROM ' + QUOTENAME(@db) + N'.sys.query_store_runtime_stats AS rs\n    INNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_runtime_stats_interval AS rsi\n        ON rsi.runtime_stats_interval_id = rs.runtime_stats_interval_id\n    INNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_plan AS p ON p.plan_id = rs.plan_id\n    WHERE rsi.start_time >= DATEADD(day, -@baseline_days, SYSUTCDATETIME())\n      AND rs.execution_type = 0\n    GROUP BY p.query_id, p.plan_id\n    HAVING SUM(rs.count_executions) >= 3\n),\nbest AS (\n    SELECT *, ROW_NUMBER() OVER (PARTITION BY query_id ORDER BY avg_duration_ms ASC, executions DESC) AS rn\n    FROM baseline_per_plan\n)\nSELECT\n    N''Analyze recent'' AS Analyze,\n    LOWER(CONVERT(nvarchar(128), @@SERVERNAME)) AS target_name,\n    r.query_id,\n    r.plan_id AS recent_plan_id,\n    b.plan_id AS best_plan_id,\n    CAST(r.avg_duration_ms / NULLIF(b.avg_duration_ms, 0) AS decimal(18, 1)) AS regression_factor,\n    CAST(r.avg_duration_ms AS decimal(18, 2)) AS recent_avg_duration_ms,\n    CAST(b.avg_duration_ms AS decimal(18, 2)) AS baseline_avg_duration_ms,\n    CAST(r.avg_cpu_ms AS decimal(18, 2)) AS recent_avg_cpu_ms,\n    CAST(b.avg_cpu_ms AS decimal(18, 2)) AS baseline_avg_cpu_ms,\n    CAST(r.executions AS bigint) AS executions,\n    CASE WHEN r.is_forced_plan = 1 THEN N''yes'' ELSE N''no'' END AS recent_forced,\n    CAST(r.force_failure_count AS bigint) AS force_failure_count,\n    N''EXEC sp_query_store_force_plan @query_id = '' + CAST(r.query_id AS nvarchar(20))\n        + N'', @plan_id = '' + CAST(b.plan_id AS nvarchar(20)) + N'';'' AS force_plan_sql,\n    LEFT(REPLACE(REPLACE(qt.query_sql_text, CHAR(13), N'' ''), CHAR(10), N'' ''), 160) AS query_snippet\nFROM recent_dom AS r\nINNER JOIN best AS b ON b.query_id = r.query_id AND b.rn = 1\nINNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_query AS q ON q.query_id = r.query_id\nINNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_query_text AS qt ON qt.query_text_id = q.query_text_id\nWHERE r.rn = 1\n  AND r.executions >= 3\n  AND r.avg_duration_ms >= 1\n  AND b.avg_duration_ms > 0\n  AND (r.plan_id <> b.plan_id OR r.avg_duration_ms >= b.avg_duration_ms * 1.5)\n  AND r.avg_duration_ms > b.avg_duration_ms\nORDER BY regression_factor DESC, r.executions DESC;';\nEXEC sys.sp_executesql @sql,\n     N'@from datetimeoffset, @to datetimeoffset, @baseline_days int',\n     @from = @from, @to = @to, @baseline_days = @baseline_days;\n",
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true,
+            "inspect": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "recent_plan_id"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Analyze plan in plan_visualizer_v4",
+                    "url": "http://localhost:8080/plan?target=${__data.fields.target_name}&db=${database}&plan_id=${__data.fields.recent_plan_id}",
+                    "targetBlank": false
+                  }
+                ]
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "best_plan_id"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Analyze plan in plan_visualizer_v4",
+                    "url": "http://localhost:8080/plan?target=${__data.fields.target_name}&db=${database}&plan_id=${__data.fields.best_plan_id}",
+                    "targetBlank": false
+                  }
+                ]
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Analyze"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Analyze recent plan in plan_visualizer_v4",
+                    "url": "http://localhost:8080/plan?target=${__data.fields.target_name}&db=${database}&plan_id=${__data.fields.recent_plan_id}",
+                    "targetBlank": false
+                  }
+                ]
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "custom.width",
+                "value": 120
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "target_name"
+            },
+            "properties": [
+              {
+                "id": "custom.hidden",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "regression_factor"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "suffix:x"
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 2
+                    },
+                    {
+                      "color": "red",
+                      "value": 5
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "query_id"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 90
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "recent_plan_id"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 120
+              },
+              {
+                "id": "displayName",
+                "value": "recent_plan_id"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "best_plan_id"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 120
+              },
+              {
+                "id": "displayName",
+                "value": "best_plan_id"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "regression_factor"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 130
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "recent_avg_duration_ms"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 160
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "baseline_avg_duration_ms"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 170
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "recent_avg_cpu_ms"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 140
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "baseline_avg_cpu_ms"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 150
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "executions"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 100
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "recent_forced"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 110
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "force_failure_count"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 140
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "force_plan_sql"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 460
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "query_snippet"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 320
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false,
+          "reducer": [
+            "sum"
+          ],
+          "fields": ""
+        }
+      }
+    },
     {
       "id": 1,
       "type": "table",
@@ -296,7 +1175,7 @@
         "h": 11,
         "w": 24,
         "x": 0,
-        "y": 0
+        "y": 13
       },
       "targets": [
         {
@@ -304,7 +1183,7 @@
             "type": "mssql",
             "uid": "${ds}"
           },
-          "rawSql": "-- Top N expensive queries from Query Store in the selected database.\n-- The database name is a Grafana variable, so it cannot be a bound parameter.\n-- It is passed into dynamic SQL and wrapped with QUOTENAME(), which makes it a\n-- safe identifier even if it contains brackets or quotes.\nDECLARE @db  sysname       = ${database:sqlstring};\nDECLARE @top int           = TRY_CONVERT(int, ${top_n:sqlstring});\nDECLARE @sort nvarchar(20) = ${sort_by:sqlstring};\n-- $__timeFrom() / $__timeTo() expand to quoted UTC strings such as '2026-12-29T10:00:00Z'.\n-- Query Store interval times are datetimeoffset in UTC, so compare as datetimeoffset.\nDECLARE @from datetimeoffset = CAST($__timeFrom() AS datetimeoffset);\nDECLARE @to   datetimeoffset = CAST($__timeTo() AS datetimeoffset);\n\nIF @top IS NULL OR @top < 1 OR @top > 100 SET @top = 3;\nIF @sort NOT IN (N'cpu', N'duration', N'reads') SET @sort = N'cpu';\n\nIF @db IS NULL OR NOT EXISTS (SELECT 1 FROM sys.databases WHERE name = @db AND is_query_store_on = 1 AND state = 0)\nBEGIN\n    SELECT CAST(NULL AS bigint) AS query_id WHERE 1 = 0;\n    RETURN;\nEND;\n\nDECLARE @sql nvarchar(max) = N'\nWITH stats AS (\n    SELECT\n        q.query_id,\n        p.plan_id,\n        SUM(rs.count_executions)                                   AS executions,\n        SUM(rs.avg_cpu_time * rs.count_executions) / 1000.0         AS cpu_ms,\n        SUM(rs.avg_duration * rs.count_executions) / 1000.0         AS duration_ms,\n        SUM(rs.avg_logical_io_reads * rs.count_executions)          AS logical_reads\n    FROM ' + QUOTENAME(@db) + N'.sys.query_store_runtime_stats AS rs\n    INNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_runtime_stats_interval AS rsi\n        ON rsi.runtime_stats_interval_id = rs.runtime_stats_interval_id\n    INNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_plan AS p\n        ON p.plan_id = rs.plan_id\n    INNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_query AS q\n        ON q.query_id = p.query_id\n    WHERE rsi.start_time < @to\n      AND rsi.end_time   > @from\n    GROUP BY q.query_id, p.plan_id\n),\nper_query AS (\n    SELECT query_id, SUM(cpu_ms) AS cpu_ms, SUM(duration_ms) AS duration_ms, SUM(logical_reads) AS logical_reads\n    FROM stats\n    GROUP BY query_id\n),\ntop_queries AS (\n    SELECT TOP (@top) query_id\n    FROM per_query\n    ORDER BY CASE @sort WHEN N''duration'' THEN duration_ms\n                        WHEN N''reads''    THEN logical_reads\n                        ELSE cpu_ms END DESC\n)\nSELECT\n    N''Analyze plan'' AS Analyze,\n    LOWER(CONVERT(nvarchar(128), @@SERVERNAME))                       AS target_name,\n    s.query_id,\n    s.plan_id,\n    CAST(s.executions AS bigint)                                      AS executions,\n    CAST(s.cpu_ms AS decimal(18, 1))                                  AS total_cpu_ms,\n    CAST(s.cpu_ms / NULLIF(s.executions, 0) AS decimal(18, 2))         AS avg_cpu_ms,\n    CAST(s.duration_ms / NULLIF(s.executions, 0) AS decimal(18, 2))   AS avg_duration_ms,\n    CAST(s.logical_reads / NULLIF(s.executions, 0) AS decimal(18, 1)) AS avg_logical_reads,\n    COUNT(*) OVER (PARTITION BY s.query_id)                           AS plan_count,\n    LEFT(REPLACE(REPLACE(qt.query_sql_text, CHAR(13), N'' ''), CHAR(10), N'' ''), 160) AS query_snippet\nFROM stats AS s\nINNER JOIN top_queries AS tq ON tq.query_id = s.query_id\nINNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_query AS q ON q.query_id = s.query_id\nINNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_query_text AS qt ON qt.query_text_id = q.query_text_id\nORDER BY CASE @sort WHEN N''duration'' THEN s.duration_ms\n                    WHEN N''reads''    THEN s.logical_reads\n                    ELSE s.cpu_ms END DESC,\n         s.query_id, s.plan_id;';\n\nEXEC sys.sp_executesql @sql,\n     N'@top int, @sort nvarchar(20), @from datetimeoffset, @to datetimeoffset',\n     @top = @top, @sort = @sort, @from = @from, @to = @to;\n",
+          "rawSql": "-- Top N expensive queries from Query Store in the selected database.\n-- The database name is a Grafana variable, so it cannot be a bound parameter.\n-- It is passed into dynamic SQL and wrapped with QUOTENAME(), which makes it a\n-- safe identifier even if it contains brackets or quotes.\nDECLARE @db  sysname       = ${database:sqlstring};\nDECLARE @top int           = TRY_CONVERT(int, ${top_n:sqlstring});\nDECLARE @sort nvarchar(20) = ${sort_by:sqlstring};\n-- $__timeFrom() / $__timeTo() expand to quoted UTC strings such as '2026-12-29T10:00:00Z'.\n-- Query Store interval times are datetimeoffset in UTC, so compare as datetimeoffset.\nDECLARE @from datetimeoffset = CAST($__timeFrom() AS datetimeoffset);\nDECLARE @to   datetimeoffset = CAST($__timeTo() AS datetimeoffset);\n\nIF @top IS NULL OR @top < 1 OR @top > 100 SET @top = 3;\nIF @sort NOT IN (N'cpu', N'duration', N'reads') SET @sort = N'cpu';\n\nIF @db IS NULL\n   OR HAS_DBACCESS(@db) <> 1\n   OR NOT EXISTS (SELECT 1 FROM sys.databases WHERE name = @db AND is_query_store_on = 1 AND state = 0)\n   OR EXISTS (\n        SELECT 1\n        FROM sys.databases AS d\n        INNER JOIN sys.dm_hadr_database_replica_states AS drs\n                ON drs.database_id = d.database_id AND drs.is_local = 1\n        INNER JOIN sys.availability_replicas AS ar\n                ON ar.replica_id = drs.replica_id\n        WHERE d.name = @db\n          AND ISNULL(drs.is_primary_replica, 0) = 0\n          AND ar.secondary_role_allow_connections_desc = N'NO'\n   )\nBEGIN\n    SELECT CAST(NULL AS bigint) AS query_id WHERE 1 = 0;\n    RETURN;\nEND;\n\nDECLARE @sql nvarchar(max) = N'\nWITH stats AS (\n    SELECT\n        q.query_id,\n        p.plan_id,\n        SUM(rs.count_executions)                                   AS executions,\n        SUM(rs.avg_cpu_time * rs.count_executions) / 1000.0         AS cpu_ms,\n        SUM(rs.avg_duration * rs.count_executions) / 1000.0         AS duration_ms,\n        SUM(rs.avg_logical_io_reads * rs.count_executions)          AS logical_reads\n    FROM ' + QUOTENAME(@db) + N'.sys.query_store_runtime_stats AS rs\n    INNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_runtime_stats_interval AS rsi\n        ON rsi.runtime_stats_interval_id = rs.runtime_stats_interval_id\n    INNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_plan AS p\n        ON p.plan_id = rs.plan_id\n    INNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_query AS q\n        ON q.query_id = p.query_id\n    WHERE rsi.start_time < @to\n      AND rsi.end_time   > @from\n    GROUP BY q.query_id, p.plan_id\n),\nper_query AS (\n    SELECT query_id, SUM(cpu_ms) AS cpu_ms, SUM(duration_ms) AS duration_ms, SUM(logical_reads) AS logical_reads\n    FROM stats\n    GROUP BY query_id\n),\ntop_queries AS (\n    SELECT TOP (@top) query_id\n    FROM per_query\n    ORDER BY CASE @sort WHEN N''duration'' THEN duration_ms\n                        WHEN N''reads''    THEN logical_reads\n                        ELSE cpu_ms END DESC\n)\nSELECT\n    N''Analyze plan'' AS Analyze,\n    LOWER(CONVERT(nvarchar(128), @@SERVERNAME))                       AS target_name,\n    s.query_id,\n    s.plan_id,\n    CAST(s.executions AS bigint)                                      AS executions,\n    CAST(s.cpu_ms AS decimal(18, 1))                                  AS total_cpu_ms,\n    CAST(s.cpu_ms / NULLIF(s.executions, 0) AS decimal(18, 2))         AS avg_cpu_ms,\n    CAST(s.duration_ms / NULLIF(s.executions, 0) AS decimal(18, 2))   AS avg_duration_ms,\n    CAST(s.logical_reads / NULLIF(s.executions, 0) AS decimal(18, 1)) AS avg_logical_reads,\n    COUNT(*) OVER (PARTITION BY s.query_id)                           AS plan_count,\n    LEFT(REPLACE(REPLACE(qt.query_sql_text, CHAR(13), N'' ''), CHAR(10), N'' ''), 160) AS query_snippet\nFROM stats AS s\nINNER JOIN top_queries AS tq ON tq.query_id = s.query_id\nINNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_query AS q ON q.query_id = s.query_id\nINNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_query_text AS qt ON qt.query_text_id = q.query_text_id\nORDER BY CASE @sort WHEN N''duration'' THEN s.duration_ms\n                    WHEN N''reads''    THEN s.logical_reads\n                    ELSE s.cpu_ms END DESC,\n         s.query_id, s.plan_id;';\n\nEXEC sys.sp_executesql @sql,\n     N'@top int, @sort nvarchar(20), @from datetimeoffset, @to datetimeoffset',\n     @top = @top, @sort = @sort, @from = @from, @to = @to;\n",
           "format": "table",
           "editorMode": "code",
           "rawQuery": true,
@@ -347,6 +1226,10 @@
                 "value": {
                   "type": "color-text"
                 }
+              },
+              {
+                "id": "custom.width",
+                "value": 90
               }
             ]
           },
@@ -378,6 +1261,10 @@
                 "value": {
                   "type": "color-text"
                 }
+              },
+              {
+                "id": "custom.width",
+                "value": 110
               }
             ]
           },
@@ -390,6 +1277,66 @@
               {
                 "id": "custom.hidden",
                 "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "query_id"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 90
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "executions"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 100
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "query_snippet"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 360
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "duration_ratio"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 120
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "forced_plan"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 100
               }
             ]
           }
@@ -420,7 +1367,7 @@
         "h": 9,
         "w": 24,
         "x": 0,
-        "y": 11
+        "y": 24
       },
       "targets": [
         {
@@ -428,7 +1375,7 @@
             "type": "mssql",
             "uid": "${ds}"
           },
-          "rawSql": "-- Duration and CPU per Query Store interval for the top N queries\n-- (or for one query_id when $query_id is not All).\nDECLARE @db  sysname       = ${database:sqlstring};\nDECLARE @top int           = TRY_CONVERT(int, ${top_n:sqlstring});\nDECLARE @sort nvarchar(20) = ${sort_by:sqlstring};\nDECLARE @qid bigint        = TRY_CONVERT(bigint, ${query_id:sqlstring});\nDECLARE @from datetimeoffset = CAST($__timeFrom() AS datetimeoffset);\nDECLARE @to   datetimeoffset = CAST($__timeTo() AS datetimeoffset);\n\nIF @top IS NULL OR @top < 1 OR @top > 100 SET @top = 3;\nIF @sort NOT IN (N'cpu', N'duration', N'reads') SET @sort = N'cpu';\n\nIF @db IS NULL OR NOT EXISTS (SELECT 1 FROM sys.databases WHERE name = @db AND is_query_store_on = 1 AND state = 0)\nBEGIN\n    SELECT CAST(NULL AS datetime) AS time WHERE 1 = 0;\n    RETURN;\nEND;\n\nDECLARE @sql nvarchar(max) = N'\nWITH stats AS (\n    SELECT\n        q.query_id,\n        SUM(rs.avg_cpu_time * rs.count_executions) / 1000.0 AS cpu_ms,\n        SUM(rs.avg_duration * rs.count_executions) / 1000.0 AS duration_ms,\n        SUM(rs.avg_logical_io_reads * rs.count_executions)  AS logical_reads\n    FROM ' + QUOTENAME(@db) + N'.sys.query_store_runtime_stats AS rs\n    INNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_runtime_stats_interval AS rsi\n        ON rsi.runtime_stats_interval_id = rs.runtime_stats_interval_id\n    INNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_plan AS p ON p.plan_id = rs.plan_id\n    INNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_query AS q ON q.query_id = p.query_id\n    WHERE rsi.start_time < @to AND rsi.end_time > @from\n    GROUP BY q.query_id\n),\nchosen AS (\n    SELECT TOP (@top) query_id\n    FROM stats\n    WHERE @qid IS NULL OR @qid = 0 OR query_id = @qid\n    ORDER BY CASE WHEN @qid > 0 THEN 0\n                  WHEN @sort = N''duration'' THEN duration_ms\n                  WHEN @sort = N''reads'' THEN logical_reads\n                  ELSE cpu_ms END DESC\n)\nSELECT\n    CAST(SWITCHOFFSET(rsi.start_time, 0) AS datetime) AS time,\n    N''query '' + CAST(q.query_id AS nvarchar(20)) + N'' avg duration ms'' AS metric,\n    CAST(SUM(rs.avg_duration * rs.count_executions) / NULLIF(SUM(rs.count_executions), 0) / 1000.0 AS float) AS value\nFROM ' + QUOTENAME(@db) + N'.sys.query_store_runtime_stats AS rs\nINNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_runtime_stats_interval AS rsi\n    ON rsi.runtime_stats_interval_id = rs.runtime_stats_interval_id\nINNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_plan AS p ON p.plan_id = rs.plan_id\nINNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_query AS q ON q.query_id = p.query_id\nINNER JOIN chosen AS c ON c.query_id = q.query_id\nWHERE rsi.start_time < @to AND rsi.end_time > @from\nGROUP BY rsi.start_time, q.query_id\nUNION ALL\nSELECT\n    CAST(SWITCHOFFSET(rsi.start_time, 0) AS datetime),\n    N''query '' + CAST(q.query_id AS nvarchar(20)) + N'' avg CPU ms'',\n    CAST(SUM(rs.avg_cpu_time * rs.count_executions) / NULLIF(SUM(rs.count_executions), 0) / 1000.0 AS float)\nFROM ' + QUOTENAME(@db) + N'.sys.query_store_runtime_stats AS rs\nINNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_runtime_stats_interval AS rsi\n    ON rsi.runtime_stats_interval_id = rs.runtime_stats_interval_id\nINNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_plan AS p ON p.plan_id = rs.plan_id\nINNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_query AS q ON q.query_id = p.query_id\nINNER JOIN chosen AS c ON c.query_id = q.query_id\nWHERE rsi.start_time < @to AND rsi.end_time > @from\nGROUP BY rsi.start_time, q.query_id\nORDER BY time;';\n\nEXEC sys.sp_executesql @sql,\n     N'@top int, @sort nvarchar(20), @qid bigint, @from datetimeoffset, @to datetimeoffset',\n     @top = @top, @sort = @sort, @qid = @qid, @from = @from, @to = @to;\n",
+          "rawSql": "-- Duration and CPU per Query Store interval for the top N queries\n-- (or for one query_id when $query_id is not All).\nDECLARE @db  sysname       = ${database:sqlstring};\nDECLARE @top int           = TRY_CONVERT(int, ${top_n:sqlstring});\nDECLARE @sort nvarchar(20) = ${sort_by:sqlstring};\nDECLARE @qid bigint        = TRY_CONVERT(bigint, ${query_id:sqlstring});\nDECLARE @from datetimeoffset = CAST($__timeFrom() AS datetimeoffset);\nDECLARE @to   datetimeoffset = CAST($__timeTo() AS datetimeoffset);\n\nIF @top IS NULL OR @top < 1 OR @top > 100 SET @top = 3;\nIF @sort NOT IN (N'cpu', N'duration', N'reads') SET @sort = N'cpu';\n\nIF @db IS NULL\n   OR HAS_DBACCESS(@db) <> 1\n   OR NOT EXISTS (SELECT 1 FROM sys.databases WHERE name = @db AND is_query_store_on = 1 AND state = 0)\n   OR EXISTS (\n        SELECT 1\n        FROM sys.databases AS d\n        INNER JOIN sys.dm_hadr_database_replica_states AS drs\n                ON drs.database_id = d.database_id AND drs.is_local = 1\n        INNER JOIN sys.availability_replicas AS ar\n                ON ar.replica_id = drs.replica_id\n        WHERE d.name = @db\n          AND ISNULL(drs.is_primary_replica, 0) = 0\n          AND ar.secondary_role_allow_connections_desc = N'NO'\n   )\nBEGIN\n    SELECT CAST(NULL AS datetime) AS time WHERE 1 = 0;\n    RETURN;\nEND;\n\nDECLARE @sql nvarchar(max) = N'\nWITH stats AS (\n    SELECT\n        q.query_id,\n        SUM(rs.avg_cpu_time * rs.count_executions) / 1000.0 AS cpu_ms,\n        SUM(rs.avg_duration * rs.count_executions) / 1000.0 AS duration_ms,\n        SUM(rs.avg_logical_io_reads * rs.count_executions)  AS logical_reads\n    FROM ' + QUOTENAME(@db) + N'.sys.query_store_runtime_stats AS rs\n    INNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_runtime_stats_interval AS rsi\n        ON rsi.runtime_stats_interval_id = rs.runtime_stats_interval_id\n    INNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_plan AS p ON p.plan_id = rs.plan_id\n    INNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_query AS q ON q.query_id = p.query_id\n    WHERE rsi.start_time < @to AND rsi.end_time > @from\n    GROUP BY q.query_id\n),\nchosen AS (\n    SELECT TOP (@top) query_id\n    FROM stats\n    WHERE @qid IS NULL OR @qid = 0 OR query_id = @qid\n    ORDER BY CASE WHEN @qid > 0 THEN 0\n                  WHEN @sort = N''duration'' THEN duration_ms\n                  WHEN @sort = N''reads'' THEN logical_reads\n                  ELSE cpu_ms END DESC\n)\nSELECT\n    CAST(SWITCHOFFSET(rsi.start_time, 0) AS datetime) AS time,\n    N''query '' + CAST(q.query_id AS nvarchar(20)) + N'' avg duration ms'' AS metric,\n    CAST(SUM(rs.avg_duration * rs.count_executions) / NULLIF(SUM(rs.count_executions), 0) / 1000.0 AS float) AS value\nFROM ' + QUOTENAME(@db) + N'.sys.query_store_runtime_stats AS rs\nINNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_runtime_stats_interval AS rsi\n    ON rsi.runtime_stats_interval_id = rs.runtime_stats_interval_id\nINNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_plan AS p ON p.plan_id = rs.plan_id\nINNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_query AS q ON q.query_id = p.query_id\nINNER JOIN chosen AS c ON c.query_id = q.query_id\nWHERE rsi.start_time < @to AND rsi.end_time > @from\nGROUP BY rsi.start_time, q.query_id\nUNION ALL\nSELECT\n    CAST(SWITCHOFFSET(rsi.start_time, 0) AS datetime),\n    N''query '' + CAST(q.query_id AS nvarchar(20)) + N'' avg CPU ms'',\n    CAST(SUM(rs.avg_cpu_time * rs.count_executions) / NULLIF(SUM(rs.count_executions), 0) / 1000.0 AS float)\nFROM ' + QUOTENAME(@db) + N'.sys.query_store_runtime_stats AS rs\nINNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_runtime_stats_interval AS rsi\n    ON rsi.runtime_stats_interval_id = rs.runtime_stats_interval_id\nINNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_plan AS p ON p.plan_id = rs.plan_id\nINNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_query AS q ON q.query_id = p.query_id\nINNER JOIN chosen AS c ON c.query_id = q.query_id\nWHERE rsi.start_time < @to AND rsi.end_time > @from\nGROUP BY rsi.start_time, q.query_id\nORDER BY time;';\n\nEXEC sys.sp_executesql @sql,\n     N'@top int, @sort nvarchar(20), @qid bigint, @from datetimeoffset, @to datetimeoffset',\n     @top = @top, @sort = @sort, @qid = @qid, @from = @from, @to = @to;\n",
           "format": "time_series",
           "editorMode": "code",
           "rawQuery": true,
@@ -473,7 +1420,7 @@
         "h": 10,
         "w": 24,
         "x": 0,
-        "y": 20
+        "y": 33
       },
       "targets": [
         {
@@ -481,7 +1428,7 @@
             "type": "mssql",
             "uid": "${ds}"
           },
-          "rawSql": "-- Queries that used more than one plan in the selected time range.\n-- One row per plan, so each plan gets its own Analyze link.\nDECLARE @db sysname = ${database:sqlstring};\nDECLARE @from datetimeoffset = CAST($__timeFrom() AS datetimeoffset);\nDECLARE @to   datetimeoffset = CAST($__timeTo() AS datetimeoffset);\n\nIF @db IS NULL OR NOT EXISTS (SELECT 1 FROM sys.databases WHERE name = @db AND is_query_store_on = 1 AND state = 0)\nBEGIN\n    SELECT CAST(NULL AS bigint) AS query_id WHERE 1 = 0;\n    RETURN;\nEND;\n\nDECLARE @sql nvarchar(max) = N'\nWITH per_plan AS (\n    SELECT\n        q.query_id,\n        p.plan_id,\n        SUM(rs.count_executions) AS executions,\n        SUM(rs.avg_duration * rs.count_executions) / NULLIF(SUM(rs.count_executions), 0) / 1000.0 AS avg_duration_ms,\n        SUM(rs.avg_cpu_time * rs.count_executions) / NULLIF(SUM(rs.count_executions), 0) / 1000.0 AS avg_cpu_ms,\n        MAX(CAST(p.is_forced_plan AS int)) AS is_forced_plan,\n        MIN(rsi.start_time) AS first_seen,\n        MAX(rsi.end_time)   AS last_seen\n    FROM ' + QUOTENAME(@db) + N'.sys.query_store_runtime_stats AS rs\n    INNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_runtime_stats_interval AS rsi\n        ON rsi.runtime_stats_interval_id = rs.runtime_stats_interval_id\n    INNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_plan AS p ON p.plan_id = rs.plan_id\n    INNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_query AS q ON q.query_id = p.query_id\n    WHERE rsi.start_time < @to AND rsi.end_time > @from\n    GROUP BY q.query_id, p.plan_id\n),\nmulti AS (\n    SELECT\n        query_id,\n        COUNT(DISTINCT plan_id) AS plan_count,\n        MIN(avg_duration_ms)    AS min_avg_duration_ms,\n        MAX(avg_duration_ms)    AS max_avg_duration_ms\n    FROM per_plan\n    GROUP BY query_id\n    HAVING COUNT(DISTINCT plan_id) > 1\n)\nSELECT\n    N''Analyze plan'' AS Analyze,\n    LOWER(CONVERT(nvarchar(128), @@SERVERNAME)) AS target_name,\n    pp.query_id,\n    pp.plan_id,\n    m.plan_count,\n    CAST(pp.executions AS bigint) AS executions,\n    CAST(pp.avg_duration_ms AS decimal(18, 2)) AS avg_duration_ms,\n    CAST(m.min_avg_duration_ms AS decimal(18, 2)) AS min_avg_duration_ms,\n    CAST(m.max_avg_duration_ms AS decimal(18, 2)) AS max_avg_duration_ms,\n    CAST(m.max_avg_duration_ms / NULLIF(m.min_avg_duration_ms, 0) AS decimal(18, 1)) AS duration_ratio,\n    CAST(pp.avg_cpu_ms AS decimal(18, 2)) AS avg_cpu_ms,\n    CASE WHEN pp.is_forced_plan = 1 THEN N''yes'' ELSE N''no'' END AS forced_plan,\n    CAST(SWITCHOFFSET(pp.first_seen, 0) AS datetime) AS first_seen_utc,\n    CAST(SWITCHOFFSET(pp.last_seen, 0) AS datetime) AS last_seen_utc,\n    LEFT(REPLACE(REPLACE(qt.query_sql_text, CHAR(13), N'' ''), CHAR(10), N'' ''), 160) AS query_snippet\nFROM per_plan AS pp\nINNER JOIN multi AS m ON m.query_id = pp.query_id\nINNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_query AS q ON q.query_id = pp.query_id\nINNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_query_text AS qt ON qt.query_text_id = q.query_text_id\nORDER BY duration_ratio DESC, pp.query_id, pp.avg_duration_ms DESC;';\n\nEXEC sys.sp_executesql @sql,\n     N'@from datetimeoffset, @to datetimeoffset',\n     @from = @from, @to = @to;\n",
+          "rawSql": "-- Queries that used more than one plan in the selected time range.\n-- One row per plan, so each plan gets its own Analyze link.\nDECLARE @db sysname = ${database:sqlstring};\nDECLARE @from datetimeoffset = CAST($__timeFrom() AS datetimeoffset);\nDECLARE @to   datetimeoffset = CAST($__timeTo() AS datetimeoffset);\n\nIF @db IS NULL\n   OR HAS_DBACCESS(@db) <> 1\n   OR NOT EXISTS (SELECT 1 FROM sys.databases WHERE name = @db AND is_query_store_on = 1 AND state = 0)\n   OR EXISTS (\n        SELECT 1\n        FROM sys.databases AS d\n        INNER JOIN sys.dm_hadr_database_replica_states AS drs\n                ON drs.database_id = d.database_id AND drs.is_local = 1\n        INNER JOIN sys.availability_replicas AS ar\n                ON ar.replica_id = drs.replica_id\n        WHERE d.name = @db\n          AND ISNULL(drs.is_primary_replica, 0) = 0\n          AND ar.secondary_role_allow_connections_desc = N'NO'\n   )\nBEGIN\n    SELECT CAST(NULL AS bigint) AS query_id WHERE 1 = 0;\n    RETURN;\nEND;\n\nDECLARE @sql nvarchar(max) = N'\nWITH per_plan AS (\n    SELECT\n        q.query_id,\n        p.plan_id,\n        SUM(rs.count_executions) AS executions,\n        SUM(rs.avg_duration * rs.count_executions) / NULLIF(SUM(rs.count_executions), 0) / 1000.0 AS avg_duration_ms,\n        SUM(rs.avg_cpu_time * rs.count_executions) / NULLIF(SUM(rs.count_executions), 0) / 1000.0 AS avg_cpu_ms,\n        MAX(CAST(p.is_forced_plan AS int)) AS is_forced_plan,\n        MIN(rsi.start_time) AS first_seen,\n        MAX(rsi.end_time)   AS last_seen\n    FROM ' + QUOTENAME(@db) + N'.sys.query_store_runtime_stats AS rs\n    INNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_runtime_stats_interval AS rsi\n        ON rsi.runtime_stats_interval_id = rs.runtime_stats_interval_id\n    INNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_plan AS p ON p.plan_id = rs.plan_id\n    INNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_query AS q ON q.query_id = p.query_id\n    WHERE rsi.start_time < @to AND rsi.end_time > @from\n    GROUP BY q.query_id, p.plan_id\n),\nmulti AS (\n    SELECT\n        query_id,\n        COUNT(DISTINCT plan_id) AS plan_count,\n        MIN(avg_duration_ms)    AS min_avg_duration_ms,\n        MAX(avg_duration_ms)    AS max_avg_duration_ms\n    FROM per_plan\n    GROUP BY query_id\n    HAVING COUNT(DISTINCT plan_id) > 1\n)\nSELECT\n    N''Analyze plan'' AS Analyze,\n    LOWER(CONVERT(nvarchar(128), @@SERVERNAME)) AS target_name,\n    pp.query_id,\n    pp.plan_id,\n    m.plan_count,\n    CAST(pp.executions AS bigint) AS executions,\n    CAST(pp.avg_duration_ms AS decimal(18, 2)) AS avg_duration_ms,\n    CAST(m.min_avg_duration_ms AS decimal(18, 2)) AS min_avg_duration_ms,\n    CAST(m.max_avg_duration_ms AS decimal(18, 2)) AS max_avg_duration_ms,\n    CAST(m.max_avg_duration_ms / NULLIF(m.min_avg_duration_ms, 0) AS decimal(18, 1)) AS duration_ratio,\n    CAST(pp.avg_cpu_ms AS decimal(18, 2)) AS avg_cpu_ms,\n    CASE WHEN pp.is_forced_plan = 1 THEN N''yes'' ELSE N''no'' END AS forced_plan,\n    CAST(SWITCHOFFSET(pp.first_seen, 0) AS datetime) AS first_seen_utc,\n    CAST(SWITCHOFFSET(pp.last_seen, 0) AS datetime) AS last_seen_utc,\n    LEFT(REPLACE(REPLACE(qt.query_sql_text, CHAR(13), N'' ''), CHAR(10), N'' ''), 160) AS query_snippet\nFROM per_plan AS pp\nINNER JOIN multi AS m ON m.query_id = pp.query_id\nINNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_query AS q ON q.query_id = pp.query_id\nINNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_query_text AS qt ON qt.query_text_id = q.query_text_id\nORDER BY duration_ratio DESC, pp.query_id, pp.avg_duration_ms DESC;';\n\nEXEC sys.sp_executesql @sql,\n     N'@from datetimeoffset, @to datetimeoffset',\n     @from = @from, @to = @to;\n",
           "format": "table",
           "editorMode": "code",
           "rawQuery": true,
@@ -524,6 +1471,10 @@
                 "value": {
                   "type": "color-text"
                 }
+              },
+              {
+                "id": "custom.width",
+                "value": 90
               }
             ]
           },
@@ -555,6 +1506,10 @@
                 "value": {
                   "type": "color-text"
                 }
+              },
+              {
+                "id": "custom.width",
+                "value": 110
               }
             ]
           },
@@ -605,6 +1560,1643 @@
                 "value": {
                   "type": "color-text"
                 }
+              },
+              {
+                "id": "custom.width",
+                "value": 120
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "query_id"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 90
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "executions"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 100
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "query_snippet"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 360
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "forced_plan"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 100
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false,
+          "reducer": [
+            "sum"
+          ],
+          "fields": ""
+        }
+      }
+    },
+    {
+      "id": 17,
+      "type": "table",
+      "title": "Forced & Failed-Force Plans",
+      "description": "Plans that are currently forced (is_forced_plan = 1) and any plan where forcing failed (force_failure_count > 0), including last_force_failure_reason_desc. Click plan_id to open the plan in plan_visualizer_v4.",
+      "datasource": {
+        "type": "mssql",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 24,
+        "x": 0,
+        "y": 43
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "mssql",
+            "uid": "${ds}"
+          },
+          "rawSql": "DECLARE @db sysname = ${database:sqlstring};\nDECLARE @from datetimeoffset = CAST($__timeFrom() AS datetimeoffset);\nDECLARE @to   datetimeoffset = CAST($__timeTo() AS datetimeoffset);\nDECLARE @baseline_days int = TRY_CONVERT(int, ${baseline_days:sqlstring});\nIF @baseline_days IS NULL OR @baseline_days < 1 OR @baseline_days > 90 SET @baseline_days = 14;\n\nIF @db IS NULL\n   OR HAS_DBACCESS(@db) <> 1\n   OR NOT EXISTS (SELECT 1 FROM sys.databases WHERE name = @db AND is_query_store_on = 1 AND state = 0)\n   OR EXISTS (\n        SELECT 1\n        FROM sys.databases AS d\n        INNER JOIN sys.dm_hadr_database_replica_states AS drs\n                ON drs.database_id = d.database_id AND drs.is_local = 1\n        INNER JOIN sys.availability_replicas AS ar\n                ON ar.replica_id = drs.replica_id\n        WHERE d.name = @db\n          AND ISNULL(drs.is_primary_replica, 0) = 0\n          AND ar.secondary_role_allow_connections_desc = N'NO'\n   )\nBEGIN\n    SELECT CAST(NULL AS bigint) AS plan_id WHERE 1 = 0;\n    RETURN;\nEND;\n\n\nDECLARE @sql nvarchar(max) = N'\nSELECT\n    N''Analyze plan'' AS Analyze,\n    LOWER(CONVERT(nvarchar(128), @@SERVERNAME)) AS target_name,\n    p.query_id,\n    p.plan_id,\n    CASE WHEN p.is_forced_plan = 1 THEN N''yes'' ELSE N''no'' END AS forced_plan,\n    CAST(p.force_failure_count AS bigint) AS force_failure_count,\n    p.last_force_failure_reason_desc,\n    CAST(p.count_compiles AS bigint) AS count_compiles,\n    CASE WHEN p.is_forced_plan = 1 AND p.force_failure_count = 0 THEN N''forced''\n         WHEN p.force_failure_count > 0 THEN N''force failed''\n         ELSE N'''' END AS status,\n    LEFT(REPLACE(REPLACE(qt.query_sql_text, CHAR(13), N'' ''), CHAR(10), N'' ''), 160) AS query_snippet\nFROM ' + QUOTENAME(@db) + N'.sys.query_store_plan AS p\nINNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_query AS q ON q.query_id = p.query_id\nINNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_query_text AS qt ON qt.query_text_id = q.query_text_id\nWHERE p.is_forced_plan = 1 OR p.force_failure_count > 0\nORDER BY p.force_failure_count DESC, p.is_forced_plan DESC, p.query_id, p.plan_id;';\nEXEC sys.sp_executesql @sql;\n",
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true,
+            "inspect": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "plan_id"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Analyze plan in plan_visualizer_v4",
+                    "url": "http://localhost:8080/plan?target=${__data.fields.target_name}&db=${database}&plan_id=${__data.fields.plan_id}",
+                    "targetBlank": false
+                  }
+                ]
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Analyze"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Analyze plan in plan_visualizer_v4",
+                    "url": "http://localhost:8080/plan?target=${__data.fields.target_name}&db=${database}&plan_id=${__data.fields.plan_id}",
+                    "targetBlank": false
+                  }
+                ]
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "custom.width",
+                "value": 110
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "target_name"
+            },
+            "properties": [
+              {
+                "id": "custom.hidden",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "force_failure_count"
+            },
+            "properties": [
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 1
+                    },
+                    {
+                      "color": "red",
+                      "value": 3
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "status"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "forced": {
+                        "color": "blue",
+                        "index": 0
+                      },
+                      "force failed": {
+                        "color": "red",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "query_id"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 90
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "plan_id"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 90
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "forced_plan"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 110
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "force_failure_count"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 150
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "last_force_failure_reason_desc"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 260
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "count_compiles"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 120
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "status"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 120
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "query_snippet"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 360
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false,
+          "reducer": [
+            "sum"
+          ],
+          "fields": ""
+        }
+      }
+    },
+    {
+      "id": 18,
+      "type": "table",
+      "title": "Query Store Health & Capacity",
+      "description": "Query Store state and capacity for every user database on the instance. Highlights databases that flipped to READ_ONLY or ERROR, or that are nearing max_storage_size_mb. Non-readable AG secondary databases are listed as SECONDARY (NO READ) without querying them.",
+      "datasource": {
+        "type": "mssql",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 24,
+        "x": 0,
+        "y": 52
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "mssql",
+            "uid": "${ds}"
+          },
+          "rawSql": "\nSET NOCOUNT ON;\nDECLARE @db sysname;\nDECLARE @sql nvarchar(max);\nDROP TABLE IF EXISTS #health;\nCREATE TABLE #health (\n    database_name sysname NOT NULL,\n    query_store_on bit NULL,\n    actual_state_desc nvarchar(60) NULL,\n    desired_state_desc nvarchar(60) NULL,\n    readonly_reason int NULL,\n    current_storage_size_mb bigint NULL,\n    max_storage_size_mb bigint NULL,\n    used_pct decimal(18, 1) NULL,\n    query_capture_mode_desc nvarchar(60) NULL,\n    stale_query_threshold_days bigint NULL,\n    health nvarchar(40) NOT NULL\n);\nDECLARE dbs CURSOR LOCAL FAST_FORWARD FOR\n    SELECT d.name\n    FROM sys.databases AS d\n    WHERE d.database_id > 4 AND d.source_database_id IS NULL\n    ORDER BY d.name;\nOPEN dbs;\nFETCH NEXT FROM dbs INTO @db;\nWHILE @@FETCH_STATUS = 0\nBEGIN\n    IF EXISTS (\n        SELECT 1\n        FROM sys.databases AS d\n        INNER JOIN sys.dm_hadr_database_replica_states AS drs\n                ON drs.database_id = d.database_id AND drs.is_local = 1\n        INNER JOIN sys.availability_replicas AS ar\n                ON ar.replica_id = drs.replica_id\n        WHERE d.name = @db\n          AND ISNULL(drs.is_primary_replica, 0) = 0\n          AND ar.secondary_role_allow_connections_desc = N'NO'\n    )\n    BEGIN\n        INSERT INTO #health (database_name, actual_state_desc, health)\n        VALUES (@db, N'SECONDARY (NO READ)', N'SECONDARY (NO READ)');\n        FETCH NEXT FROM dbs INTO @db;\n        CONTINUE;\n    END\n    BEGIN TRY\n        SET @sql = N'\nINSERT INTO #health (database_name, query_store_on, actual_state_desc, desired_state_desc, readonly_reason,\n                     current_storage_size_mb, max_storage_size_mb, used_pct, query_capture_mode_desc,\n                     stale_query_threshold_days, health)\nSELECT\n    @db,\n    CASE WHEN o.actual_state <> 0 OR o.desired_state <> 0 THEN 1 ELSE 0 END,\n    o.actual_state_desc,\n    o.desired_state_desc,\n    o.readonly_reason,\n    o.current_storage_size_mb,\n    o.max_storage_size_mb,\n    CASE WHEN o.max_storage_size_mb IS NULL OR o.max_storage_size_mb <= 0 THEN NULL\n         ELSE CAST(100.0 * o.current_storage_size_mb / o.max_storage_size_mb AS decimal(18, 1)) END,\n    o.query_capture_mode_desc,\n    o.stale_query_threshold_days,\n    CASE\n        WHEN o.actual_state_desc IN (N''ERROR'') THEN N''ERROR''\n        WHEN o.actual_state_desc IN (N''READ_ONLY'') OR o.actual_state <> o.desired_state THEN N''READ_ONLY''\n        WHEN o.max_storage_size_mb > 0 AND 100.0 * o.current_storage_size_mb / o.max_storage_size_mb >= 85 THEN N''storage high''\n        WHEN o.actual_state = 0 THEN N''OFF''\n        ELSE N''OK''\n    END\nFROM ' + QUOTENAME(@db) + N'.sys.database_query_store_options AS o;';\n        EXEC sys.sp_executesql @sql, N'@db sysname', @db = @db;\n        IF NOT EXISTS (SELECT 1 FROM #health WHERE database_name = @db)\n            INSERT INTO #health (database_name, health) VALUES (@db, N'UNREADABLE');\n    END TRY\n    BEGIN CATCH\n        INSERT INTO #health (database_name, actual_state_desc, health)\n        VALUES (@db, N'UNREADABLE', N'UNREADABLE');\n    END CATCH\n    FETCH NEXT FROM dbs INTO @db;\nEND\nCLOSE dbs; DEALLOCATE dbs;\nSELECT database_name, query_store_on, actual_state_desc, desired_state_desc, readonly_reason,\n       current_storage_size_mb, max_storage_size_mb, used_pct, query_capture_mode_desc,\n       stale_query_threshold_days, health\nFROM #health\nORDER BY CASE health WHEN N'ERROR' THEN 0 WHEN N'READ_ONLY' THEN 1 WHEN N'storage high' THEN 2\n                     WHEN N'UNREADABLE' THEN 3 WHEN N'SECONDARY (NO READ)' THEN 4 WHEN N'OK' THEN 5 ELSE 6 END,\n         database_name;\n",
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true,
+            "inspect": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "database_name"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 180
+              },
+              {
+                "id": "displayName",
+                "value": "DB"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "query_store_on"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 120
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "actual_state_desc"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 180
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "desired_state_desc"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 150
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "readonly_reason"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 130
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "current_storage_size_mb"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 170
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "max_storage_size_mb"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 160
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "used_pct"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 70
+                    },
+                    {
+                      "color": "red",
+                      "value": 85
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "used_pct"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 100
+              },
+              {
+                "id": "displayName",
+                "value": "% used"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "query_capture_mode_desc"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 180
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "stale_query_threshold_days"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 190
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "health"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "OK": {
+                        "color": "green",
+                        "index": 0
+                      },
+                      "OFF": {
+                        "color": "text",
+                        "index": 1
+                      },
+                      "storage high": {
+                        "color": "orange",
+                        "index": 2
+                      },
+                      "READ_ONLY": {
+                        "color": "red",
+                        "index": 3
+                      },
+                      "ERROR": {
+                        "color": "red",
+                        "index": 4
+                      },
+                      "UNREADABLE": {
+                        "color": "orange",
+                        "index": 5
+                      },
+                      "SECONDARY (NO READ)": {
+                        "color": "orange",
+                        "index": 6
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "health"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 170
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "actual_state_desc"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "READ_WRITE": {
+                        "color": "green",
+                        "index": 0
+                      },
+                      "READ_ONLY": {
+                        "color": "red",
+                        "index": 1
+                      },
+                      "ERROR": {
+                        "color": "red",
+                        "index": 2
+                      },
+                      "OFF": {
+                        "color": "text",
+                        "index": 3
+                      },
+                      "SECONDARY (NO READ)": {
+                        "color": "orange",
+                        "index": 4
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false,
+          "reducer": [
+            "sum"
+          ],
+          "fields": ""
+        }
+      }
+    },
+    {
+      "id": 19,
+      "type": "timeseries",
+      "title": "Query Store Wait Categories",
+      "description": "Query Store wait time by wait_category_desc (CPU, Buffer IO, Lock, Memory, Parallelism, Network IO, Tran Log IO, ...) for the selected database. Empty on SQL Server 2016, which has no sys.query_store_wait_stats.",
+      "datasource": {
+        "type": "mssql",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 16,
+        "x": 0,
+        "y": 61
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "mssql",
+            "uid": "${ds}"
+          },
+          "rawSql": "DECLARE @db sysname = ${database:sqlstring};\nDECLARE @from datetimeoffset = CAST($__timeFrom() AS datetimeoffset);\nDECLARE @to   datetimeoffset = CAST($__timeTo() AS datetimeoffset);\nDECLARE @baseline_days int = TRY_CONVERT(int, ${baseline_days:sqlstring});\nIF @baseline_days IS NULL OR @baseline_days < 1 OR @baseline_days > 90 SET @baseline_days = 14;\n\nIF @db IS NULL\n   OR HAS_DBACCESS(@db) <> 1\n   OR NOT EXISTS (SELECT 1 FROM sys.databases WHERE name = @db AND is_query_store_on = 1 AND state = 0)\n   OR EXISTS (\n        SELECT 1\n        FROM sys.databases AS d\n        INNER JOIN sys.dm_hadr_database_replica_states AS drs\n                ON drs.database_id = d.database_id AND drs.is_local = 1\n        INNER JOIN sys.availability_replicas AS ar\n                ON ar.replica_id = drs.replica_id\n        WHERE d.name = @db\n          AND ISNULL(drs.is_primary_replica, 0) = 0\n          AND ar.secondary_role_allow_connections_desc = N'NO'\n   )\nBEGIN\n    SELECT CAST(NULL AS datetime) AS time WHERE 1 = 0;\n    RETURN;\nEND;\n\n\nDECLARE @obj nvarchar(300) = QUOTENAME(@db) + N'.sys.query_store_wait_stats';\nIF OBJECT_ID(@obj) IS NULL\nBEGIN\n    SELECT CAST(NULL AS datetime) AS time WHERE 1 = 0;\n    RETURN;\nEND;\nDECLARE @sql nvarchar(max) = N'\nSELECT\n    CAST(SWITCHOFFSET(rsi.start_time, 0) AS datetime) AS time,\n    COALESCE(ws.wait_category_desc, N''Unknown'') AS metric,\n    CAST(SUM(ws.total_query_wait_time_ms) AS float) AS value\nFROM ' + QUOTENAME(@db) + N'.sys.query_store_wait_stats AS ws\nINNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_runtime_stats_interval AS rsi\n    ON rsi.runtime_stats_interval_id = ws.runtime_stats_interval_id\nWHERE rsi.start_time < @to AND rsi.end_time > @from\nGROUP BY rsi.start_time, ws.wait_category_desc\nORDER BY time;';\nBEGIN TRY\n    EXEC sys.sp_executesql @sql, N'@from datetimeoffset, @to datetimeoffset', @from = @from, @to = @to;\nEND TRY\nBEGIN CATCH\n    SELECT CAST(NULL AS datetime) AS time WHERE 1 = 0;\nEND CATCH\n",
+          "format": "time_series",
+          "editorMode": "code",
+          "rawQuery": true,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 20,
+      "type": "table",
+      "title": "Wait Category Totals",
+      "description": "Total Query Store wait time by category over the dashboard time range for the selected database.",
+      "datasource": {
+        "type": "mssql",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 8,
+        "x": 16,
+        "y": 61
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "mssql",
+            "uid": "${ds}"
+          },
+          "rawSql": "DECLARE @db sysname = ${database:sqlstring};\nDECLARE @from datetimeoffset = CAST($__timeFrom() AS datetimeoffset);\nDECLARE @to   datetimeoffset = CAST($__timeTo() AS datetimeoffset);\nDECLARE @baseline_days int = TRY_CONVERT(int, ${baseline_days:sqlstring});\nIF @baseline_days IS NULL OR @baseline_days < 1 OR @baseline_days > 90 SET @baseline_days = 14;\n\nIF @db IS NULL\n   OR HAS_DBACCESS(@db) <> 1\n   OR NOT EXISTS (SELECT 1 FROM sys.databases WHERE name = @db AND is_query_store_on = 1 AND state = 0)\n   OR EXISTS (\n        SELECT 1\n        FROM sys.databases AS d\n        INNER JOIN sys.dm_hadr_database_replica_states AS drs\n                ON drs.database_id = d.database_id AND drs.is_local = 1\n        INNER JOIN sys.availability_replicas AS ar\n                ON ar.replica_id = drs.replica_id\n        WHERE d.name = @db\n          AND ISNULL(drs.is_primary_replica, 0) = 0\n          AND ar.secondary_role_allow_connections_desc = N'NO'\n   )\nBEGIN\n    SELECT CAST(NULL AS nvarchar(60)) AS wait_category WHERE 1 = 0;\n    RETURN;\nEND;\n\n\nDECLARE @obj nvarchar(300) = QUOTENAME(@db) + N'.sys.query_store_wait_stats';\nIF OBJECT_ID(@obj) IS NULL\nBEGIN\n    SELECT CAST(NULL AS nvarchar(60)) AS wait_category WHERE 1 = 0;\n    RETURN;\nEND;\nDECLARE @sql nvarchar(max) = N'\nSELECT\n    COALESCE(ws.wait_category_desc, N''Unknown'') AS wait_category,\n    CAST(SUM(ws.total_query_wait_time_ms) AS bigint) AS total_wait_ms,\n    CAST(AVG(ws.avg_query_wait_time_ms) AS decimal(18, 1)) AS avg_wait_ms,\n    CAST(MAX(ws.max_query_wait_time_ms) AS bigint) AS max_wait_ms\nFROM ' + QUOTENAME(@db) + N'.sys.query_store_wait_stats AS ws\nINNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_runtime_stats_interval AS rsi\n    ON rsi.runtime_stats_interval_id = ws.runtime_stats_interval_id\nWHERE rsi.start_time < @to AND rsi.end_time > @from\nGROUP BY ws.wait_category_desc\nORDER BY total_wait_ms DESC;';\nBEGIN TRY\n    EXEC sys.sp_executesql @sql, N'@from datetimeoffset, @to datetimeoffset', @from = @from, @to = @to;\nEND TRY\nBEGIN CATCH\n    SELECT CAST(NULL AS nvarchar(60)) AS wait_category WHERE 1 = 0;\nEND CATCH\n",
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true,
+            "inspect": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "wait_category"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 150
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "total_wait_ms"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 120
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "avg_wait_ms"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 110
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "max_wait_ms"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 120
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false,
+          "reducer": [
+            "sum"
+          ],
+          "fields": ""
+        }
+      }
+    },
+    {
+      "id": 21,
+      "type": "table",
+      "title": "High-Variance / Parameter-Sniffing Suspects",
+      "description": "Single-plan queries whose max_duration / min_duration is at least 5x, or whose stdev_duration is at least as large as the average duration. Click plan_id to inspect the plan in plan_visualizer_v4.",
+      "datasource": {
+        "type": "mssql",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 24,
+        "x": 0,
+        "y": 70
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "mssql",
+            "uid": "${ds}"
+          },
+          "rawSql": "DECLARE @db sysname = ${database:sqlstring};\nDECLARE @from datetimeoffset = CAST($__timeFrom() AS datetimeoffset);\nDECLARE @to   datetimeoffset = CAST($__timeTo() AS datetimeoffset);\nDECLARE @baseline_days int = TRY_CONVERT(int, ${baseline_days:sqlstring});\nIF @baseline_days IS NULL OR @baseline_days < 1 OR @baseline_days > 90 SET @baseline_days = 14;\n\nIF @db IS NULL\n   OR HAS_DBACCESS(@db) <> 1\n   OR NOT EXISTS (SELECT 1 FROM sys.databases WHERE name = @db AND is_query_store_on = 1 AND state = 0)\n   OR EXISTS (\n        SELECT 1\n        FROM sys.databases AS d\n        INNER JOIN sys.dm_hadr_database_replica_states AS drs\n                ON drs.database_id = d.database_id AND drs.is_local = 1\n        INNER JOIN sys.availability_replicas AS ar\n                ON ar.replica_id = drs.replica_id\n        WHERE d.name = @db\n          AND ISNULL(drs.is_primary_replica, 0) = 0\n          AND ar.secondary_role_allow_connections_desc = N'NO'\n   )\nBEGIN\n    SELECT CAST(NULL AS bigint) AS query_id WHERE 1 = 0;\n    RETURN;\nEND;\n\n\nDECLARE @sql nvarchar(max) = N'\n;WITH per_plan AS (\n    SELECT\n        q.query_id,\n        p.plan_id,\n        SUM(rs.count_executions) AS executions,\n        MIN(rs.min_duration) / 1000.0 AS min_duration_ms,\n        MAX(rs.max_duration) / 1000.0 AS max_duration_ms,\n        SUM(rs.avg_duration * rs.count_executions) / NULLIF(SUM(rs.count_executions), 0) / 1000.0 AS avg_duration_ms,\n        MAX(rs.stdev_duration) / 1000.0 AS stdev_duration_ms\n    FROM ' + QUOTENAME(@db) + N'.sys.query_store_runtime_stats AS rs\n    INNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_runtime_stats_interval AS rsi\n        ON rsi.runtime_stats_interval_id = rs.runtime_stats_interval_id\n    INNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_plan AS p ON p.plan_id = rs.plan_id\n    INNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_query AS q ON q.query_id = p.query_id\n    WHERE rsi.start_time < @to AND rsi.end_time > @from AND rs.execution_type = 0\n    GROUP BY q.query_id, p.plan_id\n),\nsingle AS (\n    SELECT query_id\n    FROM per_plan\n    GROUP BY query_id\n    HAVING COUNT(*) = 1\n)\nSELECT\n    N''Analyze plan'' AS Analyze,\n    LOWER(CONVERT(nvarchar(128), @@SERVERNAME)) AS target_name,\n    pp.query_id,\n    pp.plan_id,\n    CAST(pp.executions AS bigint) AS executions,\n    CAST(pp.min_duration_ms AS decimal(18, 2)) AS min_duration_ms,\n    CAST(pp.max_duration_ms AS decimal(18, 2)) AS max_duration_ms,\n    CAST(pp.avg_duration_ms AS decimal(18, 2)) AS avg_duration_ms,\n    CAST(pp.stdev_duration_ms AS decimal(18, 2)) AS stdev_duration_ms,\n    CAST(pp.max_duration_ms / NULLIF(pp.min_duration_ms, 0) AS decimal(18, 1)) AS duration_ratio,\n    LEFT(REPLACE(REPLACE(qt.query_sql_text, CHAR(13), N'' ''), CHAR(10), N'' ''), 160) AS query_snippet\nFROM per_plan AS pp\nINNER JOIN single AS s ON s.query_id = pp.query_id\nINNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_query AS q ON q.query_id = pp.query_id\nINNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_query_text AS qt ON qt.query_text_id = q.query_text_id\nWHERE pp.executions >= 5\n  AND pp.min_duration_ms > 0\n  AND (pp.max_duration_ms / NULLIF(pp.min_duration_ms, 0) >= 5 OR pp.stdev_duration_ms >= pp.avg_duration_ms)\nORDER BY duration_ratio DESC, pp.executions DESC;';\nEXEC sys.sp_executesql @sql, N'@from datetimeoffset, @to datetimeoffset', @from = @from, @to = @to;\n",
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true,
+            "inspect": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "plan_id"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Analyze plan in plan_visualizer_v4",
+                    "url": "http://localhost:8080/plan?target=${__data.fields.target_name}&db=${database}&plan_id=${__data.fields.plan_id}",
+                    "targetBlank": false
+                  }
+                ]
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Analyze"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Analyze plan in plan_visualizer_v4",
+                    "url": "http://localhost:8080/plan?target=${__data.fields.target_name}&db=${database}&plan_id=${__data.fields.plan_id}",
+                    "targetBlank": false
+                  }
+                ]
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "custom.width",
+                "value": 110
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "target_name"
+            },
+            "properties": [
+              {
+                "id": "custom.hidden",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "duration_ratio"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "suffix:x"
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 5
+                    },
+                    {
+                      "color": "red",
+                      "value": 20
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "query_id"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 90
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "plan_id"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 90
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "executions"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 100
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "min_duration_ms"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 130
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "max_duration_ms"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 140
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "avg_duration_ms"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 140
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "stdev_duration_ms"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 140
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "duration_ratio"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 120
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "query_snippet"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 360
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false,
+          "reducer": [
+            "sum"
+          ],
+          "fields": ""
+        }
+      }
+    },
+    {
+      "id": 22,
+      "type": "table",
+      "title": "Spills / Memory Grants",
+      "description": "Query Store plans that used TempDB (avg_tempdb_space_used) or a large memory grant (max_query_max_used_memory). Pages are converted to MB. Click plan_id to open the plan.",
+      "datasource": {
+        "type": "mssql",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 24,
+        "x": 0,
+        "y": 79
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "mssql",
+            "uid": "${ds}"
+          },
+          "rawSql": "DECLARE @db sysname = ${database:sqlstring};\nDECLARE @from datetimeoffset = CAST($__timeFrom() AS datetimeoffset);\nDECLARE @to   datetimeoffset = CAST($__timeTo() AS datetimeoffset);\nDECLARE @baseline_days int = TRY_CONVERT(int, ${baseline_days:sqlstring});\nIF @baseline_days IS NULL OR @baseline_days < 1 OR @baseline_days > 90 SET @baseline_days = 14;\n\nIF @db IS NULL\n   OR HAS_DBACCESS(@db) <> 1\n   OR NOT EXISTS (SELECT 1 FROM sys.databases WHERE name = @db AND is_query_store_on = 1 AND state = 0)\n   OR EXISTS (\n        SELECT 1\n        FROM sys.databases AS d\n        INNER JOIN sys.dm_hadr_database_replica_states AS drs\n                ON drs.database_id = d.database_id AND drs.is_local = 1\n        INNER JOIN sys.availability_replicas AS ar\n                ON ar.replica_id = drs.replica_id\n        WHERE d.name = @db\n          AND ISNULL(drs.is_primary_replica, 0) = 0\n          AND ar.secondary_role_allow_connections_desc = N'NO'\n   )\nBEGIN\n    SELECT CAST(NULL AS bigint) AS query_id WHERE 1 = 0;\n    RETURN;\nEND;\n\n\nDECLARE @sql nvarchar(max) = N'\nSELECT\n    N''Analyze plan'' AS Analyze,\n    LOWER(CONVERT(nvarchar(128), @@SERVERNAME)) AS target_name,\n    q.query_id,\n    p.plan_id,\n    CAST(SUM(rs.count_executions) AS bigint) AS executions,\n    CAST(SUM(rs.avg_tempdb_space_used * rs.count_executions) / NULLIF(SUM(rs.count_executions), 0) * 8.0 / 1024.0 AS decimal(18, 2)) AS avg_tempdb_mb,\n    CAST(MAX(rs.max_tempdb_space_used) * 8.0 / 1024.0 AS decimal(18, 2)) AS max_tempdb_mb,\n    CAST(MAX(rs.max_query_max_used_memory) * 8.0 / 1024.0 AS decimal(18, 2)) AS max_memory_grant_mb,\n    CAST(SUM(rs.avg_query_max_used_memory * rs.count_executions) / NULLIF(SUM(rs.count_executions), 0) * 8.0 / 1024.0 AS decimal(18, 2)) AS avg_memory_grant_mb,\n    LEFT(REPLACE(REPLACE(qt.query_sql_text, CHAR(13), N'' ''), CHAR(10), N'' ''), 160) AS query_snippet\nFROM ' + QUOTENAME(@db) + N'.sys.query_store_runtime_stats AS rs\nINNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_runtime_stats_interval AS rsi\n    ON rsi.runtime_stats_interval_id = rs.runtime_stats_interval_id\nINNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_plan AS p ON p.plan_id = rs.plan_id\nINNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_query AS q ON q.query_id = p.query_id\nINNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_query_text AS qt ON qt.query_text_id = q.query_text_id\nWHERE rsi.start_time < @to AND rsi.end_time > @from\n  AND (rs.avg_tempdb_space_used > 0 OR rs.max_query_max_used_memory > 0)\nGROUP BY q.query_id, p.plan_id, qt.query_sql_text\nHAVING SUM(rs.avg_tempdb_space_used * rs.count_executions) > 0\n    OR MAX(rs.max_query_max_used_memory) >= 128\nORDER BY avg_tempdb_mb DESC, max_memory_grant_mb DESC;';\n\nBEGIN TRY\n    EXEC sys.sp_executesql @sql, N'@from datetimeoffset, @to datetimeoffset', @from = @from, @to = @to;\nEND TRY\nBEGIN CATCH\n    SET @sql = N'\nSELECT\n    N''Analyze plan'' AS Analyze,\n    LOWER(CONVERT(nvarchar(128), @@SERVERNAME)) AS target_name,\n    q.query_id,\n    p.plan_id,\n    CAST(SUM(rs.count_executions) AS bigint) AS executions,\n    CAST(NULL AS decimal(18, 2)) AS avg_tempdb_mb,\n    CAST(NULL AS decimal(18, 2)) AS max_tempdb_mb,\n    CAST(MAX(rs.max_query_max_used_memory) * 8.0 / 1024.0 AS decimal(18, 2)) AS max_memory_grant_mb,\n    CAST(SUM(rs.avg_query_max_used_memory * rs.count_executions) / NULLIF(SUM(rs.count_executions), 0) * 8.0 / 1024.0 AS decimal(18, 2)) AS avg_memory_grant_mb,\n    LEFT(REPLACE(REPLACE(qt.query_sql_text, CHAR(13), N'' ''), CHAR(10), N'' ''), 160) AS query_snippet\nFROM ' + QUOTENAME(@db) + N'.sys.query_store_runtime_stats AS rs\nINNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_runtime_stats_interval AS rsi\n    ON rsi.runtime_stats_interval_id = rs.runtime_stats_interval_id\nINNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_plan AS p ON p.plan_id = rs.plan_id\nINNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_query AS q ON q.query_id = p.query_id\nINNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_query_text AS qt ON qt.query_text_id = q.query_text_id\nWHERE rsi.start_time < @to AND rsi.end_time > @from\n  AND rs.max_query_max_used_memory > 0\nGROUP BY q.query_id, p.plan_id, qt.query_sql_text\nHAVING MAX(rs.max_query_max_used_memory) >= 128\nORDER BY max_memory_grant_mb DESC;';\n    EXEC sys.sp_executesql @sql, N'@from datetimeoffset, @to datetimeoffset', @from = @from, @to = @to;\nEND CATCH\n",
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true,
+            "inspect": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "plan_id"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Analyze plan in plan_visualizer_v4",
+                    "url": "http://localhost:8080/plan?target=${__data.fields.target_name}&db=${database}&plan_id=${__data.fields.plan_id}",
+                    "targetBlank": false
+                  }
+                ]
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Analyze"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Analyze plan in plan_visualizer_v4",
+                    "url": "http://localhost:8080/plan?target=${__data.fields.target_name}&db=${database}&plan_id=${__data.fields.plan_id}",
+                    "targetBlank": false
+                  }
+                ]
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "custom.width",
+                "value": 110
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "target_name"
+            },
+            "properties": [
+              {
+                "id": "custom.hidden",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "avg_tempdb_mb"
+            },
+            "properties": [
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 16
+                    },
+                    {
+                      "color": "red",
+                      "value": 128
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "max_memory_grant_mb"
+            },
+            "properties": [
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 256
+                    },
+                    {
+                      "color": "red",
+                      "value": 1024
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "query_id"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 90
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "plan_id"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 90
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "executions"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 100
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "avg_tempdb_mb"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 130
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "max_tempdb_mb"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 130
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "max_memory_grant_mb"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 160
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "avg_memory_grant_mb"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 160
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "query_snippet"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 360
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false,
+          "reducer": [
+            "sum"
+          ],
+          "fields": ""
+        }
+      }
+    },
+    {
+      "id": 23,
+      "type": "table",
+      "title": "Aborted / Timed-Out Queries",
+      "description": "Query Store runtime stats with execution_type 3 (aborted / timed out) or 4 (exception). Click plan_id to open the plan in plan_visualizer_v4.",
+      "datasource": {
+        "type": "mssql",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 24,
+        "x": 0,
+        "y": 88
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "mssql",
+            "uid": "${ds}"
+          },
+          "rawSql": "DECLARE @db sysname = ${database:sqlstring};\nDECLARE @from datetimeoffset = CAST($__timeFrom() AS datetimeoffset);\nDECLARE @to   datetimeoffset = CAST($__timeTo() AS datetimeoffset);\nDECLARE @baseline_days int = TRY_CONVERT(int, ${baseline_days:sqlstring});\nIF @baseline_days IS NULL OR @baseline_days < 1 OR @baseline_days > 90 SET @baseline_days = 14;\n\nIF @db IS NULL\n   OR HAS_DBACCESS(@db) <> 1\n   OR NOT EXISTS (SELECT 1 FROM sys.databases WHERE name = @db AND is_query_store_on = 1 AND state = 0)\n   OR EXISTS (\n        SELECT 1\n        FROM sys.databases AS d\n        INNER JOIN sys.dm_hadr_database_replica_states AS drs\n                ON drs.database_id = d.database_id AND drs.is_local = 1\n        INNER JOIN sys.availability_replicas AS ar\n                ON ar.replica_id = drs.replica_id\n        WHERE d.name = @db\n          AND ISNULL(drs.is_primary_replica, 0) = 0\n          AND ar.secondary_role_allow_connections_desc = N'NO'\n   )\nBEGIN\n    SELECT CAST(NULL AS bigint) AS query_id WHERE 1 = 0;\n    RETURN;\nEND;\n\n\nDECLARE @sql nvarchar(max) = N'\nSELECT\n    N''Analyze plan'' AS Analyze,\n    LOWER(CONVERT(nvarchar(128), @@SERVERNAME)) AS target_name,\n    q.query_id,\n    p.plan_id,\n    CASE rs.execution_type WHEN 3 THEN N''aborted / timed out'' WHEN 4 THEN N''exception'' ELSE rs.execution_type_desc END AS execution_type,\n    CAST(SUM(rs.count_executions) AS bigint) AS executions,\n    CAST(SUM(rs.avg_duration * rs.count_executions) / NULLIF(SUM(rs.count_executions), 0) / 1000.0 AS decimal(18, 2)) AS avg_duration_ms,\n    CAST(MAX(SWITCHOFFSET(rs.last_execution_time, 0)) AS datetime) AS last_execution_utc,\n    LEFT(REPLACE(REPLACE(qt.query_sql_text, CHAR(13), N'' ''), CHAR(10), N'' ''), 160) AS query_snippet\nFROM ' + QUOTENAME(@db) + N'.sys.query_store_runtime_stats AS rs\nINNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_runtime_stats_interval AS rsi\n    ON rsi.runtime_stats_interval_id = rs.runtime_stats_interval_id\nINNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_plan AS p ON p.plan_id = rs.plan_id\nINNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_query AS q ON q.query_id = p.query_id\nINNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_query_text AS qt ON qt.query_text_id = q.query_text_id\nWHERE rsi.start_time < @to AND rsi.end_time > @from\n  AND rs.execution_type IN (3, 4)\nGROUP BY q.query_id, p.plan_id, rs.execution_type, rs.execution_type_desc, qt.query_sql_text\nORDER BY executions DESC, avg_duration_ms DESC;';\nEXEC sys.sp_executesql @sql, N'@from datetimeoffset, @to datetimeoffset', @from = @from, @to = @to;\n",
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true,
+            "inspect": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "plan_id"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Analyze plan in plan_visualizer_v4",
+                    "url": "http://localhost:8080/plan?target=${__data.fields.target_name}&db=${database}&plan_id=${__data.fields.plan_id}",
+                    "targetBlank": false
+                  }
+                ]
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Analyze"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Analyze plan in plan_visualizer_v4",
+                    "url": "http://localhost:8080/plan?target=${__data.fields.target_name}&db=${database}&plan_id=${__data.fields.plan_id}",
+                    "targetBlank": false
+                  }
+                ]
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "custom.width",
+                "value": 110
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "target_name"
+            },
+            "properties": [
+              {
+                "id": "custom.hidden",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "execution_type"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "aborted / timed out": {
+                        "color": "orange",
+                        "index": 0
+                      },
+                      "exception": {
+                        "color": "red",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "query_id"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 90
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "plan_id"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 90
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "execution_type"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 160
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "executions"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 100
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "avg_duration_ms"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 140
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "last_execution_utc"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 170
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "query_snippet"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 360
               }
             ]
           }
