@@ -1,0 +1,100 @@
+# TempDB space, version store and allocation-contention metrics.
+#
+# Required permissions: VIEW SERVER STATE (covers VIEW SERVER PERFORMANCE STATE
+# on SQL Server 2022+) plus CONNECT ANY DATABASE so the login can enter tempdb.
+# Every login can already connect to tempdb; a user created there would not
+# survive a restart. See scripts/create-monitoring-login.sql.
+#
+# Queries are pure DMV reads: no temp tables, always one row (0 when idle),
+# and they never USE a user database. They run on every scrape so the 2-minute
+# allocation-contention alert can see live PAGELATCH waits.
+collector_name: sqlserver_tempdb
+
+metrics:
+  - metric_name: mssql_tempdb_space_used_percent
+    type: gauge
+    help: 'Percent of tempdb data-file pages that are allocated (100 * (total - unallocated) / total).'
+    values: [space_used_percent]
+    query_ref: tempdb_space
+
+  - metric_name: mssql_tempdb_user_objects_mb
+    type: gauge
+    help: 'TempDB space reserved for user objects (#temp tables, table variables) in MB.'
+    values: [user_objects_mb]
+    query_ref: tempdb_space
+
+  - metric_name: mssql_tempdb_internal_objects_mb
+    type: gauge
+    help: 'TempDB space reserved for internal objects (sorts, hashes, spools) in MB.'
+    values: [internal_objects_mb]
+    query_ref: tempdb_space
+
+  - metric_name: mssql_tempdb_version_store_mb
+    type: gauge
+    help: 'TempDB space reserved for the version store (RCSI, snapshot, triggers, online index rebuilds) in MB.'
+    values: [version_store_mb]
+    query_ref: tempdb_space
+
+  - metric_name: mssql_tempdb_unallocated_mb
+    type: gauge
+    help: 'Unallocated free space in tempdb data files in MB.'
+    values: [unallocated_mb]
+    query_ref: tempdb_space
+
+  # PAGELATCH waits on tempdb PFS / GAM / SGAM pages (database_id 2). Data/Index
+  # page latches are excluded: they are not allocation-map contention.
+  - metric_name: mssql_tempdb_allocation_contention_waits
+    type: gauge
+    help: 'Tasks currently waiting on PAGELATCH_* for a tempdb PFS, GAM or SGAM page (resource 2:*:*).'
+    values: [contention_waits]
+    query: |
+      SELECT CAST(COUNT(*) AS int) AS contention_waits
+      FROM sys.dm_os_waiting_tasks AS wt
+      CROSS APPLY (
+          SELECT LTRIM(RTRIM(LEFT(wt.resource_description,
+                                  CHARINDEX(N' ', wt.resource_description + N' ') - 1))) AS res
+      ) AS r
+      CROSS APPLY (
+          SELECT TRY_CAST(
+              CASE
+                  WHEN CHARINDEX(N':', r.res) = 0 THEN NULL
+                  WHEN CHARINDEX(N':', r.res, CHARINDEX(N':', r.res) + 1) = 0 THEN NULL
+                  ELSE SUBSTRING(
+                      r.res,
+                      CHARINDEX(N':', r.res, CHARINDEX(N':', r.res) + 1) + 1,
+                      20)
+              END AS int) AS page_id
+      ) AS p
+      WHERE wt.wait_type LIKE N'PAGELATCH_%'
+        AND wt.resource_description LIKE N'2:%'
+        AND p.page_id IS NOT NULL
+        AND (
+              p.page_id = 1
+           OR (p.page_id > 0 AND p.page_id % 8088 = 0)
+           OR p.page_id = 2
+           OR (p.page_id > 0 AND p.page_id % 511232 = 0)
+           OR p.page_id = 3
+           OR (p.page_id > 3 AND p.page_id % 511232 = 1)
+        )
+
+  - metric_name: mssql_tempdb_longest_version_store_txn_seconds
+    type: gauge
+    help: 'Elapsed seconds of the oldest active snapshot / RCSI transaction pinning the version store. 0 when none.'
+    values: [longest_seconds]
+    query: |
+      SELECT CAST(ISNULL(MAX(t.elapsed_time_seconds), 0) AS float) AS longest_seconds
+      FROM sys.dm_tran_active_snapshot_database_transactions AS t
+
+queries:
+  - query_name: tempdb_space
+    query: |
+      SELECT
+          CAST(CASE WHEN SUM(fsu.total_page_count) = 0 THEN 0
+                    ELSE 100.0 * (SUM(fsu.total_page_count) - SUM(fsu.unallocated_extent_page_count))
+                         / SUM(fsu.total_page_count)
+               END AS float) AS space_used_percent,
+          CAST(ISNULL(SUM(fsu.user_object_reserved_page_count), 0)     * 8.0 / 1024 AS float) AS user_objects_mb,
+          CAST(ISNULL(SUM(fsu.internal_object_reserved_page_count), 0) * 8.0 / 1024 AS float) AS internal_objects_mb,
+          CAST(ISNULL(SUM(fsu.version_store_reserved_page_count), 0)   * 8.0 / 1024 AS float) AS version_store_mb,
+          CAST(ISNULL(SUM(fsu.unallocated_extent_page_count), 0)       * 8.0 / 1024 AS float) AS unallocated_mb
+      FROM tempdb.sys.dm_db_file_space_usage AS fsu

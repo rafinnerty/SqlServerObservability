@@ -892,6 +892,199 @@ groups:
         annotations:
           summary: "{{ .Labels.target }}/{{ .Labels.db }}: Query Store storage is {{ printf \"%.0f\" .Values.A.Value }}% used"
           description: "Query Store is using more of max_storage_size_mb than the configured threshold (85% by default). When it fills, Query Store switches to READ_ONLY and stops capturing. Raise MAX_STORAGE_SIZE_MB, shorten CLEANUP_POLICY, or clear old data."
+  - orgId: 1
+    name: sql-server-tempdb
+    folder: SQL Server Alerts
+    interval: 1m
+    rules:
+      - uid: sqlobs-tempdb-space-high
+        title: "TempDB space high"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource:
+                type: prometheus
+                uid: prometheus
+              editorMode: code
+              expr: "max by (target) (mssql_tempdb_space_used_percent)"
+              instant: true
+              range: false
+              intervalMs: 15000
+              maxDataPoints: 43200
+              legendFormat: ""
+          - refId: C
+            relativeTimeRange:
+              from: 0
+              to: 0
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              datasource:
+                type: __expr__
+                uid: __expr__
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [85]
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        isPaused: false
+        labels:
+          severity: warning
+          stack: sql-observability
+        annotations:
+          summary: "{{ .Labels.target }}: TempDB is {{ printf \"%.0f\" .Values.A.Value }}% allocated"
+          description: "TempDB data files are more allocated than the configured threshold (85% by default). Open the DBs & Storage tab, check user objects, internal objects and the version store, and look for sessions holding TempDB space. Add or grow equally sized TempDB data files if the instance is genuinely out of room."
+      - uid: sqlobs-tempdb-version-store-high
+        title: "TempDB version store high"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource:
+                type: prometheus
+                uid: prometheus
+              editorMode: code
+              expr: "max by (target) (mssql_tempdb_version_store_mb)"
+              instant: true
+              range: false
+              intervalMs: 15000
+              maxDataPoints: 43200
+              legendFormat: ""
+          - refId: C
+            relativeTimeRange:
+              from: 0
+              to: 0
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              datasource:
+                type: __expr__
+                uid: __expr__
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [2048]
+        noDataState: OK
+        execErrState: Error
+        for: 10m
+        isPaused: false
+        labels:
+          severity: warning
+          stack: sql-observability
+        annotations:
+          summary: "{{ .Labels.target }}: TempDB version store is {{ printf \"%.0f\" .Values.A.Value }} MB"
+          description: "The TempDB version store is larger than the configured threshold (2048 MB by default). Long-running RCSI, snapshot or Always On readable-secondary transactions pin old row versions. Open Active Version Store Transactions on the DBs & Storage tab."
+      - uid: sqlobs-tempdb-version-store-long-txn
+        title: "TempDB version store long transaction"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource:
+                type: prometheus
+                uid: prometheus
+              editorMode: code
+              expr: "max by (target) (mssql_tempdb_longest_version_store_txn_seconds)"
+              instant: true
+              range: false
+              intervalMs: 15000
+              maxDataPoints: 43200
+              legendFormat: ""
+          - refId: C
+            relativeTimeRange:
+              from: 0
+              to: 0
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              datasource:
+                type: __expr__
+                uid: __expr__
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [1800]
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        isPaused: false
+        labels:
+          severity: warning
+          stack: sql-observability
+        annotations:
+          summary: "{{ .Labels.target }}: a snapshot / RCSI transaction has been open for {{ printf \"%.0f\" .Values.A.Value }} seconds"
+          description: "An active snapshot or RCSI transaction has been pinning the version store longer than the configured threshold (1800 seconds = 30 minutes by default). Forgotten transactions, long reports on a readable secondary, and uncommitted snapshot sessions are the usual causes. See Active Version Store Transactions on the DBs & Storage tab."
+      - uid: sqlobs-tempdb-allocation-contention
+        title: "TempDB allocation contention"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource:
+                type: prometheus
+                uid: prometheus
+              editorMode: code
+              expr: "max by (target) (mssql_tempdb_allocation_contention_waits)"
+              instant: true
+              range: false
+              intervalMs: 15000
+              maxDataPoints: 43200
+              legendFormat: ""
+          - refId: C
+            relativeTimeRange:
+              from: 0
+              to: 0
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              datasource:
+                type: __expr__
+                uid: __expr__
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [5]
+        noDataState: OK
+        execErrState: Error
+        for: 2m
+        isPaused: false
+        labels:
+          severity: warning
+          stack: sql-observability
+        annotations:
+          summary: "{{ .Labels.target }}: {{ printf \"%.0f\" .Values.A.Value }} task(s) waiting on TempDB PFS/GAM/SGAM page latches"
+          description: "More tasks than the configured threshold (5 by default) are waiting on PAGELATCH_* for TempDB PFS, GAM or SGAM pages (resource 2:*:*). Add equally sized TempDB data files (one per logical CPU up to 8), keep autogrowth identical, and check the allocation-contention panels on the DBs & Storage tab."
 
 deleteRules:
   - orgId: 1

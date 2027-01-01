@@ -29,7 +29,7 @@ Every dashboard has the same top tab bar: **Overview · Live Activity · Query S
 | **Live Activity** | What's running right now (sp_WhoIsActive style)? Shows running requests with waits, CPU, reads, TempDB MB and memory grant requested / granted / used. Also covers the recursive **blocking chain** (head blocker → victims), workspace memory grants (pending = `RESOURCE_SEMAPHORE`) and TempDB task space. **Analyze Live Plan** on any row opens the in-flight plan | [02-live-activity](docs/screenshots/02-live-activity.png) |
 | **Query Store** | KPI strip (regressed / flipped plans, failed forced plans, forced plans, Query Store READ_ONLY / ERROR databases, max Query Store storage %, aborted / timed-out executions); **Flipped / Regressed Plans** vs the best historical plan, with a ready-to-copy `sp_query_store_force_plan` statement; Top N (3 / 5 / 10 / 20) expensive queries by CPU, duration or reads; per-query trends; multi-plan regressions; forced and failed-force plans; Query Store health and capacity for every user database; wait categories; high-variance / parameter-sniffing suspects; TempDB spills and memory grants; aborted / timed-out queries; one-click **Analyze** of the stored plan | [03-query-store](docs/screenshots/03-query-store.png) |
 | **Index & Stats** | Uptime banner (index usage DMVs reset on restart, so it warns you before you drop a "month-end" index), stale statistics vs the 2016+ dynamic threshold, unused write-heavy indexes, hot-page lock and latch contention, and filtered missing-index candidates with a `CREATE INDEX` preview | [04-index-statistics](docs/screenshots/04-index-statistics.png) |
-| **DBs & Storage** | One **Database Health Summary** row per database: state, recovery model, data and log sizes, last full and log backups, last good DBCC CHECKDB and its age, log reuse wait, VLFs, compatibility level, owner and configuration flags. Also OS volume free % plus a 30-day "days until full" forecast (`predict_linear`), file sizes, VLFs, log reuse waits, TempDB breakdown | [05-storage](docs/screenshots/05-storage.png) |
+| **DBs & Storage** | One **Database Health Summary** row per database: state, recovery model, data and log sizes, last full and log backups, last good DBCC CHECKDB and its age, log reuse wait, VLFs, compatibility level, owner and configuration flags. Also OS volume free % plus a 30-day "days until full" forecast (`predict_linear`), file sizes, VLFs, log reuse waits, and a **TempDB & Version Store Deep-Dive**: used %, version store, user / internal objects, allocation-contention waits, longest snapshot transaction, file layout, consuming sessions (with **Analyze Live Plan**) and live PFS/GAM/SGAM waiters | [05-storage](docs/screenshots/05-storage.png) |
 | **Always On** | **AG Failover Status** and **Last AG Failover** KPIs (click through to acknowledge; same colours as Overview: green OK / None, red while a failover is unacknowledged, green labelled Acked once acknowledged), replica roles and topology, sync state and health, failover readiness, **estimated RTO** (`redo_queue / redo_rate`) and **RPO** (`last_commit_time` lag), send / redo queues and rates | [06-always-on](docs/screenshots/06-always-on.png) |
 | **Ops & Deadlocks** | Agent job failures, backup freshness, deadlocks (with the Deadlock Analyzer), live blocking cycles before a victim is killed, failed logins and critical errors from Extended Events, memory clerks, config drift, suspect pages | [07-ops-deadlocks](docs/screenshots/07-ops-deadlocks.png) |
 | **Security** | `sysadmin` / `securityadmin` membership plus a trend line (drift), SQL logins with `CHECK_POLICY` / `CHECK_EXPIRATION` OFF, orphaned users, and failed-login spikes per 5 minutes | [08-security](docs/screenshots/08-security.png) |
@@ -55,7 +55,7 @@ Every dashboard has the same top tab bar: **Overview · Live Activity · Query S
                          DMV queries every 15 s (60 s for slow-changing collectors)
  sql1 ─┐
        ├──────────────> sql_exporter:9399 <── scrape ── Prometheus:9090 <── PromQL ──┐
- sql2 ─┘                 (8 collectors)                 (30-day TSDB)                 │
+ sql2 ─┘                 (9 collectors)                 (30-day TSDB)                 │
    │                                                                                  │
    ├── direct SQL (Query Store, live DMVs, XE) ──────────────────────> Grafana:3000 ──┤ 9 dashboards
    │                                                          configurable alert rules │
@@ -92,6 +92,7 @@ sql_exporter/sql_exporter.yml          jobs mode, one target per SQL Server (gen
 sql_exporter/collectors/
   sqlserver_core.collector.yml         waits, perf counters, file I/O, AG queues
   sqlserver_storage.collector.yml      volumes, file sizes, VLFs, log reuse wait, TempDB
+  sqlserver_tempdb.collector.yml       TempDB used %, user / internal / version store / free MB, PFS/GAM/SGAM waits, longest snapshot txn
   sqlserver_ops.collector.yml          Agent jobs, backups, deadlocks, blocking, memory, health, failed logins
   sqlserver_ag.collector.yml           AG roles, sync state, failover readiness, RTO / RPO, send / redo rates
   sqlserver_security.collector.yml     sysadmin / securityadmin members, login policy, uptime
@@ -211,6 +212,10 @@ Grafana Unified Alerting is provisioned from `grafana/provisioning/alerting/` an
 | Query Store forced plan failed | `force_failure_count` > 0 | warning |
 | Query Store READ_ONLY or ERROR | `actual_state` differs from `desired_state`, or state is READ_ONLY / ERROR | warning |
 | Query Store storage high | Query Store storage > 85 % of `max_storage_size_mb` (threshold configurable) | warning |
+| TempDB space high | TempDB allocated > 85 % for 5 m (threshold configurable) | warning |
+| TempDB version store high | version store > 2048 MB for 10 m (threshold configurable) | warning |
+| TempDB version store long transaction | oldest snapshot / RCSI transaction > 1800 s for 5 m (threshold configurable) | warning |
+| TempDB allocation contention | > 5 tasks waiting on TempDB PFS/GAM/SGAM `PAGELATCH_*` for 2 m (threshold configurable) | warning |
 
 **Contact points.** The default contact point is a webhook to plan-bridge (`http://plan-bridge:8080/alerts/webhook`), so notifications work end to end with no external service. Open http://localhost:8080/alerts to see what Grafana sent. The last 200 notifications are saved to `alerts.json` on the `plan_bridge_data` volume (atomic writes), so the history **survives restarts and rebuilds**. `contact-points.yml` also has commented, ready-to-enable examples for **Slack**, **Microsoft Teams** and **Email**. Put the webhook URL or SMTP settings in `.env`, uncomment the block, and point `notification-policies.yml` at it. For production, [`contact-points.prod.yml.example`](grafana/provisioning/alerting/contact-points.prod.yml.example) adds **PagerDuty** and reads every webhook URL / key from a Docker secret (`$__file{...}`); see [Alert routing](docs/PRODUCTION.md#alert-routing). Critical alerts repeat hourly; everything else repeats every 4 hours.
 
@@ -222,7 +227,7 @@ Which alert rules are active, and their thresholds, pending periods and severiti
 
 The easiest way to change them is the **Alert Config** button on the **Alerts** page, [http://localhost:8080/alerts/config](http://localhost:8080/alerts/config). Tick the rules you want, adjust **threshold**, **for** and **severity**, then click **Save & Reload Grafana Alerts**. plan-bridge writes `alerts.yml`, regenerates `alert-rules.yml` and calls Grafana's alerting provisioning reload, and the banner reports the reload result. You can also edit `alerts.yml` by hand and run `python tools/render_targets.py`.
 
-The catalogue has 35 rules:
+The catalogue has 39 rules:
 
 - the **11 original rules** (instance down, Always On queues and synchronisation, unacknowledged failover, disk space, full backup overdue, suspect pages, failed Agent jobs, deadlock bursts, long blocking, sysadmin / securityadmin drift), all enabled by default;
 - **20 Daily Checks** modelled on [`Invoke-SqlEstateChecks_v2.ps1`](https://github.com/rafinnerty/dbastuff), collected by `sql_exporter/collectors/daily_checks.collector.yml`:
@@ -237,8 +242,13 @@ The catalogue has 35 rules:
   - forced plan failed (`sqlobs-qs-force-plan-failed`, enabled, warning);
   - Query Store READ_ONLY or ERROR (`sqlobs-qs-read-only`, enabled, warning);
   - Query Store storage high (`sqlobs-qs-storage-high`, enabled, warning, default > 85 %).
+- **4 TempDB & Version Store rules**, collected by `sql_exporter/collectors/sqlserver_tempdb.collector.yml` with the same least-privilege login (`VIEW SERVER STATE` + `CONNECT ANY DATABASE`, never `sysadmin`):
+  - TempDB space high (`sqlobs-tempdb-space-high`, enabled, warning, default > 85 % for 5 m);
+  - TempDB version store high (`sqlobs-tempdb-version-store-high`, enabled, warning, default > 2048 MB for 10 m);
+  - TempDB version store long transaction (`sqlobs-tempdb-version-store-long-txn`, enabled, warning, default > 1800 s / 30 min for 5 m);
+  - TempDB allocation contention (`sqlobs-tempdb-allocation-contention`, enabled, warning, default > 5 PFS/GAM/SGAM waiters for 2 m).
 
-Apart from **Database not ONLINE / read-only / standby**, the Daily Checks are **disabled by default**, so you opt into the ones that fit your estate. The Query Store rules are enabled by default. All of them use only the permissions `sql_exporter_mon` already has. Databases where Query Store is OFF, unreadable, or on a secondary replica that cannot serve Query Store are skipped so scrapes never error.
+Apart from **Database not ONLINE / read-only / standby**, the Daily Checks are **disabled by default**, so you opt into the ones that fit your estate. The Query Store and TempDB rules are enabled by default. All of them use only the permissions `sql_exporter_mon` already has. Databases where Query Store is OFF, unreadable, or on a secondary replica that cannot serve Query Store are skipped so scrapes never error.
 
 **Elevated checks (certificate-signed, opt-in).** [`scripts/enable-elevated-checks.sql`](scripts/enable-elevated-checks.sql) creates the certificate `cert_sqlobs_elevated_checks`, the certificate-mapped login `sqlobs_elevated_cert_login` (no password, cannot log in, sysadmin only inside signed modules), and the read-only procedure `master.dbo.usp_observability_elevated_checks`. The procedure is signed with the certificate, the private key is then removed, and `sql_exporter_mon` gets **only EXECUTE** on it. It supports `checkdb_errorlog` (CHECKDB completions in the error log, for checks run on AG secondaries) and `checkdb_dbinfo` (`DBCC DBINFO` for builds older than SQL Server 2016 SP2 / 2017 CU9). After running it, tick **Elevated checks installed** on the Alert Config page (or set `elevated_checks_enabled: true`) before enabling a rule badged **Cert-Signed Opt-In**. Until the procedure exists, the secondary CHECKDB query returns no rows.
 
@@ -302,6 +312,7 @@ The visualizer file is never modified. plan-bridge appends a small bootstrap tha
 
 - **Server:** `CONNECT SQL`, `VIEW SERVER STATE` (DMVs, XE, live plans, missing-index and index-usage DMVs), `VIEW ANY DEFINITION` (role membership, `sys.sql_logins` policy flags, metadata) and `CONNECT ANY DATABASE`.
 - **Every writable user database:** `VIEW DATABASE STATE` (Query Store, `dm_db_index_operational_stats`, partition stats).
+- **tempdb:** no persistent user (tempdb is recreated at restart). `CONNECT ANY DATABASE` plus `VIEW SERVER STATE` is enough for `dm_db_file_space_usage`, session / task space, snapshot transactions and PAGELATCH waits. `create-monitoring-login.sql` impersonates `sql_exporter_mon` and probes those DMVs so a fresh setup fails immediately if tempdb is unreadable.
 - **msdb:** `SQLAgentReaderRole`, plus `SELECT` on `dbo.sysjobs`, `dbo.sysjobhistory`, `dbo.sysjobactivity`, `dbo.syssessions`, `dbo.backupset` and `dbo.suspect_pages`.
 - **Never** `sysadmin`, `securityadmin` or `xp_readerrorlog`. Failed logins and critical errors come from the `dba_observability_audit` and `system_health` XE sessions instead.
 

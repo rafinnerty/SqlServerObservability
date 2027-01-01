@@ -59,6 +59,10 @@ NEW_METRICS = [
     "mssql_memory_grants_pending", "mssql_tempdb_task_mb",
     "mssql_qs_regressed_plans", "mssql_qs_force_plan_failed",
     "mssql_qs_readonly_or_error", "mssql_qs_storage_used_percent",
+    "mssql_tempdb_space_used_percent", "mssql_tempdb_user_objects_mb",
+    "mssql_tempdb_internal_objects_mb", "mssql_tempdb_version_store_mb",
+    "mssql_tempdb_unallocated_mb", "mssql_tempdb_allocation_contention_waits",
+    "mssql_tempdb_longest_version_store_txn_seconds",
 ]
 
 RESULTS: dict = {}

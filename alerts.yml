@@ -245,3 +245,29 @@ alerts:
     for: 10m
     threshold: 85
 
+  # ---- TempDB & Version Store -----------------------------------------------
+  # TempDB space high: alerts when value > threshold (% used)
+  sqlobs-tempdb-space-high:
+    enabled: true
+    severity: warning
+    for: 5m
+    threshold: 85
+  # TempDB version store high: alerts when value > threshold (MB)
+  sqlobs-tempdb-version-store-high:
+    enabled: true
+    severity: warning
+    for: 10m
+    threshold: 2048
+  # TempDB version store long transaction: alerts when value > threshold (seconds)
+  sqlobs-tempdb-version-store-long-txn:
+    enabled: true
+    severity: warning
+    for: 5m
+    threshold: 1800
+  # TempDB allocation contention: alerts when value > threshold (waiters)
+  sqlobs-tempdb-allocation-contention:
+    enabled: true
+    severity: warning
+    for: 2m
+    threshold: 5
+
