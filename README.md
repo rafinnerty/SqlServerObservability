@@ -3,7 +3,7 @@
 [![CI](https://github.com/rafinnerty/SqlServerObservability/actions/workflows/ci.yml/badge.svg)](https://github.com/rafinnerty/SqlServerObservability/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-A Docker Compose monitoring stack for SQL Server built for DBAs: **sql_exporter → Prometheus → Grafana**, with 9 dashboard tabs (including **Host OS** metrics), 11 provisioned alert rules, and **plan-bridge**. plan-bridge opens Query Store and *live* execution plans in [plan_visualizer_v4.html](https://github.com/rafinnerty/dbaStuff) with one click, includes a Deadlock Analyzer, and tracks **Always On failovers** (how long ago, with a one-click **Acknowledge**). The monitoring login is least-privilege throughout: no `sysadmin` and no `securityadmin`.
+A Docker Compose monitoring stack for SQL Server built for DBAs: **sql_exporter → Prometheus → Grafana**, with 9 dashboard tabs (including **Host OS** metrics), Query Store plan-regression alerts, and **plan-bridge**. plan-bridge opens Query Store and *live* execution plans in [plan_visualizer_v4.html](https://github.com/rafinnerty/dbaStuff) with one click, includes a Deadlock Analyzer, and tracks **Always On failovers** (how long ago, with a one-click **Acknowledge**). The monitoring login is least-privilege throughout: no `sysadmin` and no `securityadmin`.
 
 > [!IMPORTANT]
 > **Security: local-only by default.** plan-bridge, which serves execution plans, deadlock graphs, alert history and Always On failover acknowledgements, has **no built-in authentication**. Anyone who can reach port 8080 can read query text and plans and acknowledge failovers.
@@ -27,7 +27,7 @@ Every dashboard has the same top tab bar: **Overview · Live Activity · Query S
 | --- | --- | --- |
 | **Overview** | Is everything up? **AG Failover Status** (green `OK`, or red `Not OK` until someone acknowledges the failover) and **Last AG Failover** (green `None`, red elapsed time labelled `Unacked` while the failover is unacknowledged, green labelled `Acked` once it has been acknowledged), batch requests, connections, PLE, buffer cache hit ratio, top waits (benign waits filtered out), file I/O latency, AG queues | [01-overview](docs/screenshots/01-overview.png) |
 | **Live Activity** | What's running right now (sp_WhoIsActive style)? Shows running requests with waits, CPU, reads, TempDB MB and memory grant requested / granted / used. Also covers the recursive **blocking chain** (head blocker → victims), workspace memory grants (pending = `RESOURCE_SEMAPHORE`) and TempDB task space. **Analyze Live Plan** on any row opens the in-flight plan | [02-live-activity](docs/screenshots/02-live-activity.png) |
-| **Query Store** | Top N (3 / 5 / 10 / 20) expensive queries by CPU, duration or reads; per-query trends; multi-plan regressions; one-click **Analyze** of the stored plan | [03-query-store](docs/screenshots/03-query-store.png) |
+| **Query Store** | KPI strip (regressed / flipped plans, failed forced plans, forced plans, Query Store READ_ONLY / ERROR databases, max Query Store storage %, aborted / timed-out executions); **Flipped / Regressed Plans** vs the best historical plan, with a ready-to-copy `sp_query_store_force_plan` statement; Top N (3 / 5 / 10 / 20) expensive queries by CPU, duration or reads; per-query trends; multi-plan regressions; forced and failed-force plans; Query Store health and capacity for every user database; wait categories; high-variance / parameter-sniffing suspects; TempDB spills and memory grants; aborted / timed-out queries; one-click **Analyze** of the stored plan | [03-query-store](docs/screenshots/03-query-store.png) |
 | **Index & Stats** | Uptime banner (index usage DMVs reset on restart, so it warns you before you drop a "month-end" index), stale statistics vs the 2016+ dynamic threshold, unused write-heavy indexes, hot-page lock and latch contention, and filtered missing-index candidates with a `CREATE INDEX` preview | [04-index-statistics](docs/screenshots/04-index-statistics.png) |
 | **DBs & Storage** | One **Database Health Summary** row per database: state, recovery model, data and log sizes, last full and log backups, last good DBCC CHECKDB and its age, log reuse wait, VLFs, compatibility level, owner and configuration flags. Also OS volume free % plus a 30-day "days until full" forecast (`predict_linear`), file sizes, VLFs, log reuse waits, TempDB breakdown | [05-storage](docs/screenshots/05-storage.png) |
 | **Always On** | **AG Failover Status** and **Last AG Failover** KPIs (click through to acknowledge; same colours as Overview: green OK / None, red while a failover is unacknowledged, green labelled Acked once acknowledged), replica roles and topology, sync state and health, failover readiness, **estimated RTO** (`redo_queue / redo_rate`) and **RPO** (`last_commit_time` lag), send / redo queues and rates | [06-always-on](docs/screenshots/06-always-on.png) |
@@ -55,10 +55,10 @@ Every dashboard has the same top tab bar: **Overview · Live Activity · Query S
                          DMV queries every 15 s (60 s for slow-changing collectors)
  sql1 ─┐
        ├──────────────> sql_exporter:9399 <── scrape ── Prometheus:9090 <── PromQL ──┐
- sql2 ─┘                 (6 collectors)                 (30-day TSDB)                 │
+ sql2 ─┘                 (8 collectors)                 (30-day TSDB)                 │
    │                                                                                  │
    ├── direct SQL (Query Store, live DMVs, XE) ──────────────────────> Grafana:3000 ──┤ 9 dashboards
-   │                                                                  11 alert rules │
+   │                                                          configurable alert rules │
    ├── Query Store plan XML ──┐                                                      │
    ├── live plans (DMVs) ─────┼──> plan-bridge:8080 ──> plan_visualizer_v4.html <────┘ one-click links
    ├── system_health XE ──────┤        │  /plan  /live-plan  /deadlock
@@ -96,6 +96,7 @@ sql_exporter/collectors/
   sqlserver_ag.collector.yml           AG roles, sync state, failover readiness, RTO / RPO, send / redo rates
   sqlserver_security.collector.yml     sysadmin / securityadmin members, login policy, uptime
   sqlserver_activity.collector.yml     active requests, workspace memory grants, TempDB task space, live deadlock cycles
+  sqlserver_query_store.collector.yml  Query Store plan regressions, failed forced plans, READ_ONLY / ERROR, storage %
 prometheus/prometheus.yml              scrape jobs: sql_exporter, plan_bridge, host_os (file_sd)
 prometheus/targets/host_exporters.yml  windows_exporter / node_exporter targets (generated from targets.yml)
 grafana/provisioning/datasources/      Prometheus + one "SQL Server - <name>" per target (mssql.yml is generated)
@@ -191,7 +192,7 @@ Grafana dashboard data links, the Plan Visualizer and Failovers tabs, and the fa
 
 ## Alerting
 
-Grafana Unified Alerting is provisioned from `grafana/provisioning/alerting/` and loads with zero clicks. Every rule is a Prometheus instant query (A) plus a threshold (C), and runs every minute in the **SQL Server Alerts** folder. There are 11 rules:
+Grafana Unified Alerting is provisioned from `grafana/provisioning/alerting/` and loads with zero clicks. Every rule is a Prometheus instant query (A) plus a threshold (C), and runs every minute in the **SQL Server Alerts** folder. The original 11 rules:
 
 | Rule | Condition | Severity |
 | --- | --- | --- |
@@ -206,6 +207,10 @@ Grafana Unified Alerting is provisioned from `grafana/provisioning/alerting/` an
 | Deadlock burst | ≥ 3 deadlocks in 10 minutes | warning |
 | Long blocking | a request blocked > 60 s for 2 m | warning |
 | Sysadmin / securityadmin membership drift | membership count changed in the last hour | critical |
+| Query Store plan regression / flip | a query's recent plan is ≥ 2.5× slower than its best plan of the last 14 days | warning |
+| Query Store forced plan failed | `force_failure_count` > 0 | warning |
+| Query Store READ_ONLY or ERROR | `actual_state` differs from `desired_state`, or state is READ_ONLY / ERROR | warning |
+| Query Store storage high | Query Store storage > 85 % of `max_storage_size_mb` (threshold configurable) | warning |
 
 **Contact points.** The default contact point is a webhook to plan-bridge (`http://plan-bridge:8080/alerts/webhook`), so notifications work end to end with no external service. Open http://localhost:8080/alerts to see what Grafana sent. The last 200 notifications are saved to `alerts.json` on the `plan_bridge_data` volume (atomic writes), so the history **survives restarts and rebuilds**. `contact-points.yml` also has commented, ready-to-enable examples for **Slack**, **Microsoft Teams** and **Email**. Put the webhook URL or SMTP settings in `.env`, uncomment the block, and point `notification-policies.yml` at it. For production, [`contact-points.prod.yml.example`](grafana/provisioning/alerting/contact-points.prod.yml.example) adds **PagerDuty** and reads every webhook URL / key from a Docker secret (`$__file{...}`); see [Alert routing](docs/PRODUCTION.md#alert-routing). Critical alerts repeat hourly; everything else repeats every 4 hours.
 
@@ -217,7 +222,7 @@ Which alert rules are active, and their thresholds, pending periods and severiti
 
 The easiest way to change them is the **Alert Config** button on the **Alerts** page, [http://localhost:8080/alerts/config](http://localhost:8080/alerts/config). Tick the rules you want, adjust **threshold**, **for** and **severity**, then click **Save & Reload Grafana Alerts**. plan-bridge writes `alerts.yml`, regenerates `alert-rules.yml` and calls Grafana's alerting provisioning reload, and the banner reports the reload result. You can also edit `alerts.yml` by hand and run `python tools/render_targets.py`.
 
-The catalogue has 31 rules:
+The catalogue has 35 rules:
 
 - the **11 original rules** (instance down, Always On queues and synchronisation, unacknowledged failover, disk space, full backup overdue, suspect pages, failed Agent jobs, deadlock bursts, long blocking, sysadmin / securityadmin drift), all enabled by default;
 - **20 Daily Checks** modelled on [`Invoke-SqlEstateChecks_v2.ps1`](https://github.com/rafinnerty/dbastuff), collected by `sql_exporter/collectors/daily_checks.collector.yml`:
@@ -226,9 +231,14 @@ The catalogue has 31 rules:
   - *Database health*: not ONLINE / read-only / standby (**enabled by default**, critical), AUTO_SHRINK, PAGE_VERIFY not CHECKSUM, TRUSTWORTHY, owner not sa, compatibility level below model, percent autogrowth;
   - *Security*: sa login enabled, BUILTIN logins, risky sp_configure options, startup procedures;
   - *Instance*: VISIBLE OFFLINE CPU cores, SQL Server restarted within 24 h;
-  - *SQL Agent*: jobs not owned by sa, jobs running longer than usual.
+  - *SQL Agent*: jobs not owned by sa, jobs running longer than usual;
+- **4 Query Store rules**, collected by `sql_exporter/collectors/sqlserver_query_store.collector.yml` with the same least-privilege login (`VIEW SERVER STATE` + `VIEW DATABASE STATE`, never `sysadmin`):
+  - plan regression / flip (`sqlobs-qs-plan-regression`, enabled, warning): a query's recent plan is at least 2.5× slower than its best plan of the last 14 days;
+  - forced plan failed (`sqlobs-qs-force-plan-failed`, enabled, warning);
+  - Query Store READ_ONLY or ERROR (`sqlobs-qs-read-only`, enabled, warning);
+  - Query Store storage high (`sqlobs-qs-storage-high`, enabled, warning, default > 85 %).
 
-Apart from **Database not ONLINE / read-only / standby**, the Daily Checks are **disabled by default**, so you opt into the ones that fit your estate. All of them use only the permissions `sql_exporter_mon` already has.
+Apart from **Database not ONLINE / read-only / standby**, the Daily Checks are **disabled by default**, so you opt into the ones that fit your estate. The Query Store rules are enabled by default. All of them use only the permissions `sql_exporter_mon` already has. Databases where Query Store is OFF, unreadable, or on a secondary replica that cannot serve Query Store are skipped so scrapes never error.
 
 **Elevated checks (certificate-signed, opt-in).** [`scripts/enable-elevated-checks.sql`](scripts/enable-elevated-checks.sql) creates the certificate `cert_sqlobs_elevated_checks`, the certificate-mapped login `sqlobs_elevated_cert_login` (no password, cannot log in, sysadmin only inside signed modules), and the read-only procedure `master.dbo.usp_observability_elevated_checks`. The procedure is signed with the certificate, the private key is then removed, and `sql_exporter_mon` gets **only EXECUTE** on it. It supports `checkdb_errorlog` (CHECKDB completions in the error log, for checks run on AG secondaries) and `checkdb_dbinfo` (`DBCC DBINFO` for builds older than SQL Server 2016 SP2 / 2017 CU9). After running it, tick **Elevated checks installed** on the Alert Config page (or set `elevated_checks_enabled: true`) before enabling a rule badged **Cert-Signed Opt-In**. Until the procedure exists, the secondary CHECKDB query returns no rows.
 

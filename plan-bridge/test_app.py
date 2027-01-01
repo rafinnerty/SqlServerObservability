@@ -841,14 +841,21 @@ class AlertsConfigTests(unittest.TestCase):
     def test_catalog_has_existing_and_daily_checks(self):
         uids = [r["uid"] for r in alerts_config.ALERT_CATALOG]
         self.assertEqual(len(uids), len(set(uids)))
-        self.assertEqual(len(uids), 31)
+        self.assertEqual(len(uids), 35)
         for uid in ("sqlobs-instance-down", "sqlobs-ag-failover-unacked", "sqlobs-privileged-role-drift",
-                    "sqlobs-checkdb-overdue", "sqlobs-checkdb-secondary-overdue", "sqlobs-db-not-online"):
+                    "sqlobs-checkdb-overdue", "sqlobs-checkdb-secondary-overdue", "sqlobs-db-not-online",
+                    "sqlobs-qs-plan-regression", "sqlobs-qs-force-plan-failed", "sqlobs-qs-read-only",
+                    "sqlobs-qs-storage-high"):
             self.assertIn(uid, uids)
         enabled = {r["uid"] for r in alerts_config.ALERT_CATALOG if r["enabled"]}
-        self.assertEqual(len(enabled), 13)
+        self.assertEqual(len(enabled), 17)
         self.assertIn("sqlobs-db-not-online", enabled)
         self.assertIn("sqlobs-checkdb-overdue", enabled)
+        self.assertIn("sqlobs-qs-plan-regression", enabled)
+        self.assertIn("sqlobs-qs-force-plan-failed", enabled)
+        self.assertIn("sqlobs-qs-read-only", enabled)
+        self.assertIn("sqlobs-qs-storage-high", enabled)
+        self.assertEqual(alerts_config.CATALOG_BY_UID["sqlobs-qs-storage-high"]["threshold"], 85)
         sec = alerts_config.CATALOG_BY_UID["sqlobs-checkdb-secondary-overdue"]
         self.assertTrue(sec["requires_elevated"])
 
@@ -865,8 +872,10 @@ class AlertsConfigTests(unittest.TestCase):
         text = alerts_config.render_alert_rules_yml(alerts_config.default_config())
         with open(os.path.join(REPO_ROOT, "grafana", "provisioning", "alerting", "alert-rules.yml"), encoding="utf-8") as fh:
             self.assertEqual(fh.read().replace("\r\n", "\n"), alerts_config.render_alert_rules_yml(alerts_config.load_alerts_config(os.path.join(REPO_ROOT, "alerts.yml"))))
-        self.assertEqual(text.count("      - uid: "), 13)
+        self.assertEqual(text.count("      - uid: "), 17)
         self.assertIn("      - uid: sqlobs-checkdb-overdue\n", text)
+        self.assertIn("      - uid: sqlobs-qs-plan-regression\n", text)
+        self.assertIn("      - uid: sqlobs-qs-storage-high\n", text)
         active_rules, deleted_rules = text.split("deleteRules:", 1)
         self.assertNotIn("    uid: sqlobs-checkdb-overdue\n", deleted_rules)
         self.assertIn('runbook_url: "http://localhost:8080/ag-failovers"', text)
@@ -945,7 +954,7 @@ class AlertConfigRouteTests(unittest.TestCase):
         status, body = self.request("/api/alerts/config")
         self.assertEqual(status, 200)
         data = json.loads(body)
-        self.assertEqual(len(data["rules"]), 31)
+        self.assertEqual(len(data["rules"]), 35)
 
     def test_save_and_restore_round_trip(self):
         status, body = self.post({"alerts": {"sqlobs-sa-login-enabled": {"enabled": True, "threshold": 5}}})

@@ -47,6 +47,7 @@ CATEGORY_ORDER = [
     "Daily Checks: Security",
     "Daily Checks: Instance",
     "Daily Checks: SQL Agent",
+    "Query Store",
 ]
 GROUP_NAMES = {
     "Availability": "sql-server-availability",
@@ -59,11 +60,13 @@ GROUP_NAMES = {
     "Daily Checks: Security": "sql-server-daily-checks-security",
     "Daily Checks: Instance": "sql-server-daily-checks-instance",
     "Daily Checks: SQL Agent": "sql-server-daily-checks-agent",
+    "Query Store": "sql-server-query-store",
 }
 GROUP_ORDER = ["sql-server-availability", "sql-server-capacity-reliability", "sql-server-security",
                "sql-server-daily-checks-backups", "sql-server-daily-checks-integrity",
                "sql-server-daily-checks-database-health", "sql-server-daily-checks-security",
-               "sql-server-daily-checks-instance", "sql-server-daily-checks-agent"]
+               "sql-server-daily-checks-instance", "sql-server-daily-checks-agent",
+               "sql-server-query-store"]
 
 ELEVATED_NOTE = "Run scripts/enable-elevated-checks.sql for cert-signed error log / DBCC DBINFO fallback"
 
@@ -247,6 +250,28 @@ ALERT_CATALOG: list[dict] = [
           "Running SQL Agent job has exceeded the configured duration threshold (default 60 minutes). The same threshold drives the Long-Running Jobs cards and the Long-running status in Recent Failed & Running SQL Agent Jobs: plan-bridge publishes it as mssql_agent_long_running_threshold_minutes.",
           enabled=False,
           threshold_help="A running SQL Agent job longer than this many minutes is long-running (alert, KPI cards and Agent Jobs table)."),
+
+    # ------------------------------------------------------------- Query Store
+    _rule("sqlobs-qs-plan-regression", "Query Store plan regression / flip", "Query Store",
+          "max by (target, db) (mssql_qs_regressed_plans)", "gt", 0, "queries", "5m", "warning",
+          '{{ .Labels.target }}/{{ .Labels.db }}: {{ printf "%.0f" .Values.A.Value }} quer(y/ies) with a flipped or regressed plan',
+          "A Query Store query's dominant plan in the last 24 hours is at least 2.5x slower than its best plan over the last 14 days (minimum 5 executions and 10 ms average duration). Open the Query Store tab, compare recent_plan_id with best_plan_id in plan_visualizer_v4, and consider forcing the historical best plan.",
+          enabled=True, threshold_help=_COUNT0),
+    _rule("sqlobs-qs-force-plan-failed", "Query Store forced plan failed", "Query Store",
+          "max by (target, db) (mssql_qs_force_plan_failed)", "gt", 0, "plans", "5m", "warning",
+          '{{ .Labels.target }}/{{ .Labels.db }}: {{ printf "%.0f" .Values.A.Value }} plan(s) with force_failure_count > 0',
+          "Query Store could not force a plan (force_failure_count > 0). last_force_failure_reason_desc on the Query Store tab shows why, for example an invalid plan or a schema change. Unforce or force a valid plan after reviewing the failure.",
+          enabled=True, threshold_help=_COUNT0),
+    _rule("sqlobs-qs-read-only", "Query Store READ_ONLY or ERROR", "Query Store",
+          "max by (target, db) (mssql_qs_readonly_or_error)", "gt", 0, "", "5m", "warning",
+          "{{ .Labels.target }}/{{ .Labels.db }}: Query Store is READ_ONLY or ERROR, or actual_state differs from desired_state",
+          "Query Store silently flipped to READ_ONLY or ERROR, often because max_storage_size_mb was reached or the database is read-only. New queries stop being captured. Check readonly_reason and storage on the Query Store Health & Capacity table, then ALTER DATABASE ... SET QUERY_STORE (OPERATION_MODE = READ_WRITE) after freeing space if needed.",
+          enabled=True, threshold_help="Fires when the value is above this (1 = Query Store READ_ONLY, ERROR, or actual_state <> desired_state)."),
+    _rule("sqlobs-qs-storage-high", "Query Store storage high", "Query Store",
+          "max by (target, db) (mssql_qs_storage_used_percent)", "gt", 85, "% used", "10m", "warning",
+          '{{ .Labels.target }}/{{ .Labels.db }}: Query Store storage is {{ printf "%.0f" .Values.A.Value }}% used',
+          "Query Store is using more of max_storage_size_mb than the configured threshold (85% by default). When it fills, Query Store switches to READ_ONLY and stops capturing. Raise MAX_STORAGE_SIZE_MB, shorten CLEANUP_POLICY, or clear old data.",
+          enabled=True, threshold_help="Alerts when Query Store storage used % is above this value."),
 ]
 
 CATALOG_BY_UID = {r["uid"]: r for r in ALERT_CATALOG}

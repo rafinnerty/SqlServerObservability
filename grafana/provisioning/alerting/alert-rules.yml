@@ -699,6 +699,199 @@ groups:
         annotations:
           summary: "{{ .Labels.target }}: a SQL Agent job has been running for {{ printf \"%.0f\" .Values.A.Value }} minutes"
           description: "Running SQL Agent job has exceeded the configured duration threshold (default 60 minutes). The same threshold drives the Long-Running Jobs cards and the Long-running status in Recent Failed & Running SQL Agent Jobs: plan-bridge publishes it as mssql_agent_long_running_threshold_minutes."
+  - orgId: 1
+    name: sql-server-query-store
+    folder: SQL Server Alerts
+    interval: 1m
+    rules:
+      - uid: sqlobs-qs-plan-regression
+        title: "Query Store plan regression / flip"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource:
+                type: prometheus
+                uid: prometheus
+              editorMode: code
+              expr: "max by (target, db) (mssql_qs_regressed_plans)"
+              instant: true
+              range: false
+              intervalMs: 15000
+              maxDataPoints: 43200
+              legendFormat: ""
+          - refId: C
+            relativeTimeRange:
+              from: 0
+              to: 0
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              datasource:
+                type: __expr__
+                uid: __expr__
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        isPaused: false
+        labels:
+          severity: warning
+          stack: sql-observability
+        annotations:
+          summary: "{{ .Labels.target }}/{{ .Labels.db }}: {{ printf \"%.0f\" .Values.A.Value }} quer(y/ies) with a flipped or regressed plan"
+          description: "A Query Store query's dominant plan in the last 24 hours is at least 2.5x slower than its best plan over the last 14 days (minimum 5 executions and 10 ms average duration). Open the Query Store tab, compare recent_plan_id with best_plan_id in plan_visualizer_v4, and consider forcing the historical best plan."
+      - uid: sqlobs-qs-force-plan-failed
+        title: "Query Store forced plan failed"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource:
+                type: prometheus
+                uid: prometheus
+              editorMode: code
+              expr: "max by (target, db) (mssql_qs_force_plan_failed)"
+              instant: true
+              range: false
+              intervalMs: 15000
+              maxDataPoints: 43200
+              legendFormat: ""
+          - refId: C
+            relativeTimeRange:
+              from: 0
+              to: 0
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              datasource:
+                type: __expr__
+                uid: __expr__
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        isPaused: false
+        labels:
+          severity: warning
+          stack: sql-observability
+        annotations:
+          summary: "{{ .Labels.target }}/{{ .Labels.db }}: {{ printf \"%.0f\" .Values.A.Value }} plan(s) with force_failure_count > 0"
+          description: "Query Store could not force a plan (force_failure_count > 0). last_force_failure_reason_desc on the Query Store tab shows why, for example an invalid plan or a schema change. Unforce or force a valid plan after reviewing the failure."
+      - uid: sqlobs-qs-read-only
+        title: "Query Store READ_ONLY or ERROR"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource:
+                type: prometheus
+                uid: prometheus
+              editorMode: code
+              expr: "max by (target, db) (mssql_qs_readonly_or_error)"
+              instant: true
+              range: false
+              intervalMs: 15000
+              maxDataPoints: 43200
+              legendFormat: ""
+          - refId: C
+            relativeTimeRange:
+              from: 0
+              to: 0
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              datasource:
+                type: __expr__
+                uid: __expr__
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        isPaused: false
+        labels:
+          severity: warning
+          stack: sql-observability
+        annotations:
+          summary: "{{ .Labels.target }}/{{ .Labels.db }}: Query Store is READ_ONLY or ERROR, or actual_state differs from desired_state"
+          description: "Query Store silently flipped to READ_ONLY or ERROR, often because max_storage_size_mb was reached or the database is read-only. New queries stop being captured. Check readonly_reason and storage on the Query Store Health & Capacity table, then ALTER DATABASE ... SET QUERY_STORE (OPERATION_MODE = READ_WRITE) after freeing space if needed."
+      - uid: sqlobs-qs-storage-high
+        title: "Query Store storage high"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource:
+                type: prometheus
+                uid: prometheus
+              editorMode: code
+              expr: "max by (target, db) (mssql_qs_storage_used_percent)"
+              instant: true
+              range: false
+              intervalMs: 15000
+              maxDataPoints: 43200
+              legendFormat: ""
+          - refId: C
+            relativeTimeRange:
+              from: 0
+              to: 0
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              datasource:
+                type: __expr__
+                uid: __expr__
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [85]
+        noDataState: OK
+        execErrState: Error
+        for: 10m
+        isPaused: false
+        labels:
+          severity: warning
+          stack: sql-observability
+        annotations:
+          summary: "{{ .Labels.target }}/{{ .Labels.db }}: Query Store storage is {{ printf \"%.0f\" .Values.A.Value }}% used"
+          description: "Query Store is using more of max_storage_size_mb than the configured threshold (85% by default). When it fills, Query Store switches to READ_ONLY and stops capturing. Raise MAX_STORAGE_SIZE_MB, shorten CLEANUP_POLICY, or clear old data."
 
 deleteRules:
   - orgId: 1

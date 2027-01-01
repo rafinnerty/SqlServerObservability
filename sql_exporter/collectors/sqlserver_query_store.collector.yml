@@ -1,0 +1,193 @@
+# Query Store health and plan-regression metrics for the lab (sql1, sql2).
+#
+# Required permissions: only what scripts/create-monitoring-login.sql already grants
+# sql_exporter_mon (VIEW SERVER STATE, VIEW ANY DEFINITION, CONNECT ANY DATABASE,
+# VIEW DATABASE STATE on user databases). No sysadmin and no securityadmin.
+#
+# Every query runs from the master context and walks user databases with
+# three-part names. Databases where Query Store is OFF, unreadable, restoring,
+# a snapshot, or a secondary replica that cannot serve Query Store are skipped
+# inside TRY/CATCH so a scrape never errors. SQL Server 2016 has no
+# sys.query_store_wait_stats; this collector does not query wait stats.
+#
+# Plan regression: a query whose dominant plan in the last 24 hours is at least
+# 2.5x slower (average duration) than its best plan over the last 14 days, with
+# at least 5 recent executions and a recent average duration of at least 10 ms
+# so one-off noise does not fire the alert.
+collector_name: sqlserver_query_store
+
+# Query Store scans are heavier than DMV reads; cache for a minute.
+min_interval: 60s
+
+metrics:
+  - metric_name: mssql_qs_regressed_plans
+    type: gauge
+    help: 'Queries whose dominant plan in the last 24 hours is at least 2.5x slower than the best Query Store plan of the last 14 days (min 5 executions and 10 ms average duration).'
+    key_labels:
+      - db
+    values: [regressed_plans]
+    query_ref: qs_health
+
+  - metric_name: mssql_qs_force_plan_failed
+    type: gauge
+    help: 'Query Store plans with force_failure_count > 0, per database.'
+    key_labels:
+      - db
+    values: [force_plan_failed]
+    query_ref: qs_health
+
+  - metric_name: mssql_qs_readonly_or_error
+    type: gauge
+    help: '1 if Query Store actual_state differs from desired_state, or actual_state_desc is READ_ONLY or ERROR.'
+    key_labels:
+      - db
+    values: [readonly_or_error]
+    query_ref: qs_health
+
+  - metric_name: mssql_qs_storage_used_percent
+    type: gauge
+    help: 'Query Store storage used as a percentage of max_storage_size_mb, per database where Query Store is on.'
+    key_labels:
+      - db
+    values: [storage_used_percent]
+    query_ref: qs_health
+
+queries:
+  - query_name: qs_health
+    query: |
+      SET NOCOUNT ON;
+
+      DECLARE @db sysname;
+      DECLARE @sql nvarchar(max);
+      DECLARE @regressed int;
+      DECLARE @force_failed int;
+      DECLARE @readonly int;
+      DECLARE @storage float;
+      DECLARE @qs_on int;
+
+      CREATE TABLE #qs (
+          db                     sysname NOT NULL,
+          regressed_plans        int     NOT NULL,
+          force_plan_failed      int     NOT NULL,
+          readonly_or_error      int     NOT NULL,
+          storage_used_percent   float   NULL
+      );
+
+      DECLARE dbs CURSOR LOCAL FAST_FORWARD FOR
+          SELECT d.name
+          FROM sys.databases AS d
+          WHERE d.state = 0
+            AND d.database_id > 4
+            AND d.source_database_id IS NULL
+            AND d.name NOT LIKE N'### TEST RESTORE ###%'
+            AND HAS_DBACCESS(d.name) = 1;
+
+      OPEN dbs;
+      FETCH NEXT FROM dbs INTO @db;
+      WHILE @@FETCH_STATUS = 0
+      BEGIN
+          SET @regressed = 0;
+          SET @force_failed = 0;
+          SET @readonly = 0;
+          SET @storage = NULL;
+          SET @qs_on = 0;
+
+          BEGIN TRY
+              SET @sql = N'
+      SELECT
+          @qs_on = CASE WHEN o.actual_state <> 0 OR o.desired_state <> 0 THEN 1 ELSE 0 END,
+          @readonly = CASE
+              WHEN o.actual_state <> o.desired_state
+                OR o.actual_state_desc IN (N''READ_ONLY'', N''ERROR'') THEN 1
+              ELSE 0 END,
+          @storage = CASE
+              WHEN o.actual_state = 0 AND o.desired_state = 0 THEN NULL
+              WHEN o.max_storage_size_mb IS NULL OR o.max_storage_size_mb <= 0 THEN NULL
+              ELSE 100.0 * o.current_storage_size_mb / o.max_storage_size_mb END
+      FROM ' + QUOTENAME(@db) + N'.sys.database_query_store_options AS o;';
+              EXEC sys.sp_executesql @sql,
+                   N'@qs_on int OUTPUT, @readonly int OUTPUT, @storage float OUTPUT',
+                   @qs_on = @qs_on OUTPUT, @readonly = @readonly OUTPUT, @storage = @storage OUTPUT;
+
+              IF @qs_on = 1
+              BEGIN
+                  SET @sql = N'
+      SELECT @force_failed = COUNT(*)
+      FROM ' + QUOTENAME(@db) + N'.sys.query_store_plan AS p
+      WHERE p.force_failure_count > 0;';
+                  EXEC sys.sp_executesql @sql,
+                       N'@force_failed int OUTPUT',
+                       @force_failed = @force_failed OUTPUT;
+
+                  SET @sql = N'
+      ;WITH recent_per_plan AS (
+          SELECT
+              p.query_id,
+              p.plan_id,
+              SUM(rs.count_executions) AS executions,
+              SUM(rs.avg_duration * rs.count_executions)
+                  / NULLIF(SUM(rs.count_executions), 0) AS avg_duration
+          FROM ' + QUOTENAME(@db) + N'.sys.query_store_runtime_stats AS rs
+          INNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_runtime_stats_interval AS rsi
+              ON rsi.runtime_stats_interval_id = rs.runtime_stats_interval_id
+          INNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_plan AS p
+              ON p.plan_id = rs.plan_id
+          WHERE rsi.start_time >= DATEADD(hour, -24, SYSUTCDATETIME())
+            AND rs.execution_type = 0
+          GROUP BY p.query_id, p.plan_id
+      ),
+      recent_dom AS (
+          SELECT query_id, plan_id, executions, avg_duration,
+                 ROW_NUMBER() OVER (PARTITION BY query_id ORDER BY executions DESC, avg_duration DESC) AS rn
+          FROM recent_per_plan
+      ),
+      baseline_per_plan AS (
+          SELECT
+              p.query_id,
+              p.plan_id,
+              SUM(rs.count_executions) AS executions,
+              SUM(rs.avg_duration * rs.count_executions)
+                  / NULLIF(SUM(rs.count_executions), 0) AS avg_duration
+          FROM ' + QUOTENAME(@db) + N'.sys.query_store_runtime_stats AS rs
+          INNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_runtime_stats_interval AS rsi
+              ON rsi.runtime_stats_interval_id = rs.runtime_stats_interval_id
+          INNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_plan AS p
+              ON p.plan_id = rs.plan_id
+          WHERE rsi.start_time >= DATEADD(day, -14, SYSUTCDATETIME())
+            AND rs.execution_type = 0
+          GROUP BY p.query_id, p.plan_id
+          HAVING SUM(rs.count_executions) >= 5
+      ),
+      best AS (
+          SELECT query_id, plan_id, avg_duration,
+                 ROW_NUMBER() OVER (PARTITION BY query_id ORDER BY avg_duration ASC, executions DESC) AS rn
+          FROM baseline_per_plan
+      )
+      SELECT @regressed = COUNT(*)
+      FROM recent_dom AS r
+      INNER JOIN best AS b
+          ON b.query_id = r.query_id AND b.rn = 1
+      WHERE r.rn = 1
+        AND r.executions >= 5
+        AND r.avg_duration >= 10000
+        AND b.avg_duration > 0
+        AND r.avg_duration >= b.avg_duration * 2.5;';
+                  EXEC sys.sp_executesql @sql,
+                       N'@regressed int OUTPUT',
+                       @regressed = @regressed OUTPUT;
+              END
+
+              INSERT INTO #qs (db, regressed_plans, force_plan_failed, readonly_or_error, storage_used_percent)
+              VALUES (@db, ISNULL(@regressed, 0), ISNULL(@force_failed, 0), ISNULL(@readonly, 0), @storage);
+          END TRY
+          BEGIN CATCH
+              -- Query Store OFF is fine; unreadable / secondary / restoring DBs are skipped.
+          END CATCH
+
+          FETCH NEXT FROM dbs INTO @db;
+      END
+      CLOSE dbs;
+      DEALLOCATE dbs;
+
+      SELECT db, regressed_plans, force_plan_failed, readonly_or_error, storage_used_percent
+      FROM #qs;

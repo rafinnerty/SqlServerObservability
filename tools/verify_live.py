@@ -57,6 +57,8 @@ NEW_METRICS = [
     "mssql_uptime_seconds", "mssql_start_time_seconds", "mssql_active_requests",
     "mssql_memory_grants_requested_mb", "mssql_memory_grants_granted_mb", "mssql_memory_grants_used_mb",
     "mssql_memory_grants_pending", "mssql_tempdb_task_mb",
+    "mssql_qs_regressed_plans", "mssql_qs_force_plan_failed",
+    "mssql_qs_readonly_or_error", "mssql_qs_storage_used_percent",
 ]
 
 RESULTS: dict = {}
@@ -204,6 +206,7 @@ def fill_vars(text: str, ds_uid: str) -> str:
         "${top_n:sqlstring}": "'3'", "${sort_by:sqlstring}": "'cpu'",
         "${sort_by}": "cpu", "$sort_by": "cpu", "${query_id}": "$__all", "$query_id": "$__all",
         "${query_id:sqlstring}": "'$__all'", "${target}": ".*", "$target": ".*",
+        "${baseline_days:sqlstring}": "'14'", "${baseline_days}": "14", "$baseline_days": "14",
     }
     for k in sorted(reps, key=len, reverse=True):
         text = text.replace(k, reps[k])

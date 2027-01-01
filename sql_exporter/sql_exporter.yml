@@ -15,7 +15,7 @@ global:
 
 jobs:
   - job_name: sqlserver
-    collectors: [sqlserver_core, sqlserver_storage, sqlserver_ops, sqlserver_ag, sqlserver_security, sqlserver_activity, daily_checks]
+    collectors: [sqlserver_core, sqlserver_storage, sqlserver_ops, sqlserver_ag, sqlserver_security, sqlserver_activity, sqlserver_query_store, daily_checks]
     enable_ping: true
     static_configs:
       - targets:
