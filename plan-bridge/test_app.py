@@ -1684,3 +1684,37 @@ class DashboardDynamicSqlTests(unittest.TestCase):
                         "and needs an nvarchar(max) cast",
                     )
         self.assertGreaterEqual(checked, 1)
+
+
+class Panel16TooltipTests(unittest.TestCase):
+    """Flipped / Regressed Plans tooltips explain Welch's t-statistic, Confidence and Est Gain."""
+
+    def _panel16(self):
+        path = os.path.join(REPO_ROOT, "grafana", "dashboards", "query-store-drilldown.json")
+        with open(path, encoding="utf-8") as fh:
+            dash = json.load(fh)
+        return [p for p in dash["panels"] if p.get("id") == 16][0]
+
+    def _override_props(self, panel, field):
+        for rule in panel["fieldConfig"]["overrides"]:
+            if rule.get("matcher", {}).get("options") == field:
+                return {p["id"]: p.get("value") for p in rule["properties"]}
+        self.fail(f"missing override for {field}")
+
+    def test_panel_and_column_tooltips_explain_welch_t_statistic(self):
+        panel = self._panel16()
+        desc = panel["description"]
+        self.assertIn("Welch's t-statistic", desc)
+        self.assertIn("stdev_duration", desc)
+        self.assertIn("High (red: t >= 3.0", desc)
+        self.assertIn("Est Gain", desc)
+        self.assertIn("sorted by Est Gain descending", desc)
+        t_stat = self._override_props(panel, "t_stat")
+        confidence = self._override_props(panel, "confidence")
+        est_gain = self._override_props(panel, "est_gain_s")
+        self.assertIn("Welch's t-statistic", t_stat["description"])
+        self.assertIn("~99%+", confidence["description"])
+        self.assertIn("(recent_avg - best_avg) * recent_execs", est_gain["description"])
+        self.assertGreaterEqual(t_stat["custom.width"], 132)
+        self.assertGreaterEqual(confidence["custom.width"], 168)
+        self.assertGreaterEqual(est_gain["custom.width"], 148)
