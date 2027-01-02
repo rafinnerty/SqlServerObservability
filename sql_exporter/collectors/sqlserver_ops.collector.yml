@@ -62,8 +62,9 @@ metrics:
   # D = full, I = differential, L = log. Copy-only backups are ignored.
   # A database that has never had that backup type reports 99999 hours, so a
   # "never backed up" database turns red instead of disappearing.
-  # On an AG secondary the history lives in msdb on the primary, so secondaries
-  # can report 99999; read this metric on the primary.
+  # Local Always On AG secondary replicas are excluded: backup history lives in
+  # msdb on the primary, so a secondary would otherwise report 99999. After
+  # failover the new primary reports backup age normally.
   - metric_name: mssql_backup_age_hours
     type: gauge
     help: 'Hours since the last full (D), differential (I) or log (L) backup per online database; 99999 = never.'
@@ -84,6 +85,13 @@ metrics:
             AND ISNULL(b.is_copy_only, 0) = 0
       WHERE d.state = 0
         AND d.database_id <> 2
+        AND NOT EXISTS (
+            SELECT 1
+            FROM sys.dm_hadr_database_replica_states AS drs
+            WHERE drs.database_id = d.database_id
+              AND drs.is_local = 1
+              AND drs.is_primary_replica = 0
+        )
       GROUP BY d.name, t.type
 
   # ---- Deadlocks ------------------------------------------------------------

@@ -24,6 +24,7 @@ metrics:
   # Differential backup freshness. A full backup also resets the differential
   # chain, so the newer of the last full (D) and last differential (I) counts.
   # Copy-only backups are ignored. 99999 = neither ever taken.
+  # Local Always On AG secondary replicas are excluded (backup history is on the primary).
   - metric_name: mssql_diff_backup_age_hours
     type: gauge
     help: 'Hours since the last differential or full backup per online database; 99999 = never.'
@@ -43,11 +44,19 @@ metrics:
         AND d.database_id <> 2
         AND d.name NOT LIKE N'### TEST RESTORE ###%'
         AND d.source_database_id IS NULL
+        AND NOT EXISTS (
+            SELECT 1
+            FROM sys.dm_hadr_database_replica_states AS drs
+            WHERE drs.database_id = d.database_id
+              AND drs.is_local = 1
+              AND drs.is_primary_replica = 0
+        )
       GROUP BY d.name
 
   # Log backup freshness for FULL / BULK_LOGGED databases only. A database whose
   # last full backup is younger than 20 minutes and that has no log backup since
   # is not reported yet, so freshly created databases do not alert immediately.
+  # Local Always On AG secondary replicas are excluded (backup history is on the primary).
   - metric_name: mssql_log_backup_age_minutes
     type: gauge
     help: 'Minutes since the last log backup per online FULL / BULK_LOGGED database; 99999 = never.'
@@ -73,6 +82,13 @@ metrics:
             AND d.recovery_model_desc IN (N'FULL', N'BULK_LOGGED')
             AND d.name NOT LIKE N'### TEST RESTORE ###%'
             AND d.source_database_id IS NULL
+            AND NOT EXISTS (
+                SELECT 1
+                FROM sys.dm_hadr_database_replica_states AS drs
+                WHERE drs.database_id = d.database_id
+                  AND drs.is_local = 1
+                  AND drs.is_primary_replica = 0
+            )
       ) AS x
       WHERE NOT (x.last_log IS NULL AND x.last_full IS NOT NULL
                  AND x.last_full > DATEADD(minute, -20, GETDATE()))

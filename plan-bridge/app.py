@@ -14,7 +14,7 @@ Endpoints
                                                    sys.dm_exec_query_statistics_xml, else the cached plan)
   GET /live-plan?target=sql1&plan_handle=0x...   -> the cached plan for a plan_handle
   POST /alerts/webhook                          -> Grafana alerting webhook receiver (default contact point)
-  GET /alerts                                   -> the most recent alert notifications received
+  GET /alerts                                   -> currently firing alerts (live Grafana when reachable)
   GET /ag-failovers                             -> Always On failover tracker: current primary, status,
                                                    how long ago, acknowledgement form and history
   POST /ag-failovers/ack                        -> acknowledge an AG failover (form or JSON)
@@ -1283,8 +1283,10 @@ def render_live_plan_page(info: dict) -> str:
 # ---------------------------------------------------------------------------
 # Grafana alerting webhook (the provisioned default contact point)
 #   POST /alerts/webhook   <- Grafana webhook JSON
-#   GET  /alerts           -> the last notifications received, persisted to
-#                             $PLAN_BRIDGE_DATA_DIR/alerts.json so they survive restarts
+#   GET  /alerts           -> currently firing alerts, reconciled against Grafana's
+#                             live Alertmanager API when Grafana is reachable;
+#                             /alerts?all=1 is the webhook history persisted to
+#                             $PLAN_BRIDGE_DATA_DIR/alerts.json so it survives restarts
 # ---------------------------------------------------------------------------
 
 import tempfile
@@ -1412,7 +1414,6 @@ ALERTS_TABLE_HEAD = ("<table><thead><tr><th>Received</th><th>Status</th><th>Aler
 def render_alerts_page(show_all: bool = False) -> str:
     """Default: only the alert instances that are firing now (the same set counted by
     mssql_active_alerts). show_all=True (/alerts?all=1): the full notification history."""
-    nav = "<p><a href=\"/\">Plan Visualizer</a></p>"
     if show_all:
         with ALERT_LOCK:
             items = list(ALERT_LOG)
@@ -1422,7 +1423,7 @@ def render_alerts_page(show_all: bool = False) -> str:
                 "<code>http://plan-bridge:8080/alerts/webhook</code>), firing and resolved. Saved to <code>alerts.json</code> "
                 "on the <code>plan_bridge_data</code> volume, so the history survives restarts and rebuilds. Newest first, last "
                 + str(ALERT_LOG.maxlen) + ". Times are UTC. <a href=\"/alerts\">Show only firing alerts</a>.</p>"
-                + ALERTS_TABLE_HEAD + "".join(rows) + "</tbody></table>" + nav)
+                + ALERTS_TABLE_HEAD + "".join(rows) + "</tbody></table>")
         return _page("Alert notification history", body)
     active = active_alert_instances()
     if active:
@@ -1430,12 +1431,12 @@ def render_alerts_page(show_all: bool = False) -> str:
     else:
         table = "<div class=\"flash\">No active firing alerts.</div>"
     body = ("<h1>Active firing alerts</h1>"
-            "<p class=\"muted\">Only alerts that are firing now: one row per alert instance whose latest notification "
-            "from Grafana (webhook to <code>http://plan-bridge:8080/alerts/webhook</code>) is <b>firing</b>. "
-            "This is the same set counted by the <b>Active Alerts</b> card on the Overview dashboard. "
-            "Currently firing: <b>" + str(len(active)) + "</b>. Times are UTC. "
+            "<p class=\"muted\">Only alerts that are firing now. When Grafana is reachable, this page lists Grafana's "
+            "live Alertmanager alerts so the rows, summaries and the <b>Active Alerts</b> card on the Overview dashboard "
+            "match Grafana. If Grafana cannot be queried, it falls back to one row per alert instance whose latest "
+            "webhook notification is <b>firing</b>. Currently firing: <b>" + str(len(active)) + "</b>. Times are UTC. "
             "<a href=\"/alerts?all=1\">Show full notification history (including resolved)</a>.</p>"
-            + table + nav)
+            + table)
     return _page("Active firing alerts", body)
 
 
@@ -1489,7 +1490,7 @@ AG_METRICS = {
     "mssql_ag_failover_poll_up": (
         "gauge", "1 if plan-bridge's last Always On poll of the target succeeded, else 0."),
     "mssql_active_alerts": (
-        "gauge", "Grafana alert instances whose latest webhook notification is firing, from plan-bridge's saved alert history."),
+        "gauge", "Grafana alert instances that are firing now: live Alertmanager alerts when Grafana is reachable, otherwise the deduplicated webhook history."),
     "mssql_alert_rules_enabled": (
         "gauge", "Number of Grafana alert rules enabled in alerts.yml."),
     "mssql_agent_long_running_threshold_minutes": (
@@ -1945,18 +1946,144 @@ def acknowledge_failover(ag_name: str, failover_ts: str, ack_by: str = "", note:
         return dict(target)
 
 
+def _normalized_alert_labels(item: dict) -> list[tuple[str, str]]:
+    """Label set used as the alert identity, independent of fingerprint.
+
+    Legacy webhook rows and later fingerprinted rows for the same instance must
+    produce the same key: stringify labels, copy alertname / severity / target / db
+    from the stored top-level fields when labels omitted them, and treat Grafana's
+    rule_uid and __alert_rule_uid__ as the same label.
+    """
+    raw = item.get("labels") if isinstance(item.get("labels"), dict) else {}
+    labels: dict[str, str] = {}
+    for key, value in raw.items():
+        name = str(key).strip()
+        if name:
+            labels[name] = str(value)
+    rule_uid = labels.get("__alert_rule_uid__") or labels.get("rule_uid") or ""
+    if rule_uid:
+        labels["__alert_rule_uid__"] = rule_uid
+        labels.pop("rule_uid", None)
+    for field in ("alertname", "severity", "target", "db"):
+        if not labels.get(field) and item.get(field):
+            labels[field] = str(item.get(field))
+    return sorted(labels.items())
+
+
 def _alert_identity(item: dict) -> str:
-    """Stable identity of one alert instance: Grafana's fingerprint when the webhook
-    carried one, otherwise the rule uid plus its labels."""
-    fp = item.get("fingerprint") or ""
-    if fp:
-        return "fp:" + fp
-    labels = dict(item.get("labels") or {})
-    uid = labels.get("__alert_rule_uid__", "")
-    return "lbl:" + uid + ":" + json.dumps(sorted(labels.items()))
+    """Stable identity of one alert instance from its normalized labels.
+
+    Fingerprint is ignored so a legacy row with fingerprint "" and a newer
+    fingerprinted resolved webhook for the same labels collapse to one instance.
+    """
+    return "lbl:" + json.dumps(_normalized_alert_labels(item), separators=(",", ":"))
 
 
-def active_alert_instances() -> list[dict]:
+GRAFANA_ALERTS_CACHE_SECONDS = 8.0
+GRAFANA_ALERTS_TIMEOUT_SECONDS = 3.0
+GRAFANA_ALERTS_CACHE_LOCK = threading.Lock()
+GRAFANA_ALERTS_CACHE: dict = {"until": 0.0, "ok": False, "items": None}
+
+
+def invalidate_grafana_alerts_cache() -> None:
+    with GRAFANA_ALERTS_CACHE_LOCK:
+        GRAFANA_ALERTS_CACHE["until"] = 0.0
+        GRAFANA_ALERTS_CACHE["ok"] = False
+        GRAFANA_ALERTS_CACHE["items"] = None
+
+
+def grafana_admin_credentials() -> tuple[str, str]:
+    """Grafana admin user and password, matching reload_grafana_alerting()."""
+    user = os.environ.get("GF_SECURITY_ADMIN_USER", "").strip() or "admin"
+    password = read_secret("GF_SECURITY_ADMIN_PASSWORD")
+    return user, password
+
+
+def _grafana_alert_is_firing(alert: dict) -> bool:
+    status = alert.get("status")
+    if isinstance(status, dict):
+        state = str(status.get("state") or "").strip().lower()
+        return state in ("", "active", "suppressed")
+    if isinstance(status, str) and status.strip():
+        return status.strip().lower() in ("active", "firing", "suppressed")
+    return True
+
+
+def _alert_from_grafana(alert: dict) -> dict | None:
+    if not isinstance(alert, dict) or not _grafana_alert_is_firing(alert):
+        return None
+    labels_in = alert.get("labels") if isinstance(alert.get("labels"), dict) else {}
+    labels = {str(k): str(v) for k, v in labels_in.items()}
+    annotations = alert.get("annotations") if isinstance(alert.get("annotations"), dict) else {}
+    received = (_parse_iso(str(alert.get("startsAt") or ""))
+                or _parse_iso(str(alert.get("updatedAt") or ""))
+                or datetime.now(timezone.utc))
+    return {
+        "received": received,
+        "status": "firing",
+        "alertname": str(labels.get("alertname", "")),
+        "severity": str(labels.get("severity", "")),
+        "target": str(labels.get("target", "")),
+        "db": str(labels.get("db", "")),
+        "labels": labels,
+        "summary": str(annotations.get("summary", "")),
+        "startsAt": str(alert.get("startsAt", "")),
+        "fingerprint": str(alert.get("fingerprint", "") or ""),
+    }
+
+
+def live_grafana_alert_instances() -> list[dict] | None:
+    """Currently firing alerts from Grafana's Alertmanager API, or None to fall back.
+
+    None means Grafana was not queried successfully (no credentials, timeout, HTTP
+    error, or an unexpected payload). An empty list is a successful answer: nothing
+    is firing. Results are cached briefly so Prometheus scrapes stay fast.
+    """
+    import base64
+    import urllib.request
+
+    now = time.monotonic()
+    with GRAFANA_ALERTS_CACHE_LOCK:
+        if now < GRAFANA_ALERTS_CACHE["until"]:
+            cached = GRAFANA_ALERTS_CACHE["items"]
+            return list(cached) if GRAFANA_ALERTS_CACHE["ok"] and cached is not None else None
+
+    user, password = grafana_admin_credentials()
+    if not password:
+        return None
+
+    url = grafana_internal_url() + "/api/alertmanager/grafana/api/v2/alerts?active=true"
+    req = urllib.request.Request(url, method="GET")
+    token = base64.b64encode(f"{user}:{password}".encode("utf-8")).decode("ascii")
+    req.add_header("Authorization", "Basic " + token)
+    req.add_header("Accept", "application/json")
+    items: list[dict] | None
+    try:
+        with urllib.request.urlopen(req, timeout=GRAFANA_ALERTS_TIMEOUT_SECONDS) as resp:
+            status = resp.status
+            body = resp.read()
+        if not (200 <= status < 300):
+            raise RuntimeError(f"HTTP {status}")
+        payload = json.loads(body.decode("utf-8"))
+        if not isinstance(payload, list):
+            raise RuntimeError("Alertmanager API did not return a JSON list")
+        converted = [item for item in (_alert_from_grafana(a) for a in payload) if item]
+        converted.sort(key=lambda it: it["received"], reverse=True)
+        items = converted
+        ok = True
+    except Exception as exc:  # network, auth, JSON: keep the webhook view
+        LOG.warning("could not read live Grafana alerts from %s (%s); falling back to webhook history", url, exc)
+        items = None
+        ok = False
+
+    with GRAFANA_ALERTS_CACHE_LOCK:
+        GRAFANA_ALERTS_CACHE["until"] = time.monotonic() + GRAFANA_ALERTS_CACHE_SECONDS
+        GRAFANA_ALERTS_CACHE["ok"] = ok
+        GRAFANA_ALERTS_CACHE["items"] = list(items) if items is not None else None
+    return list(items) if items is not None else None
+
+
+def webhook_active_alert_instances() -> list[dict]:
     """Alert instances whose most recent notification (in the saved webhook history)
     has status "firing". Newest first in ALERT_LOG, so the first notification seen
     for an identity is its latest status."""
@@ -1968,6 +2095,16 @@ def active_alert_instances() -> list[dict]:
         if key not in latest:
             latest[key] = item
     return [item for item in latest.values() if item.get("status") == "firing"]
+
+
+def active_alert_instances() -> list[dict]:
+    """Currently firing alerts: Grafana's live Alertmanager list when that query
+    succeeds, otherwise the deduplicated webhook history. Never clears alerts just
+    because Grafana was unreachable."""
+    live = live_grafana_alert_instances()
+    if live is not None:
+        return live
+    return webhook_active_alert_instances()
 
 
 def enabled_alert_rules_count() -> int:
@@ -2194,8 +2331,7 @@ def reload_grafana_alerting() -> dict:
     import urllib.error
     import urllib.request
 
-    user = os.environ.get("GF_SECURITY_ADMIN_USER", "").strip() or "admin"
-    password = read_secret("GF_SECURITY_ADMIN_PASSWORD")
+    user, password = grafana_admin_credentials()
     url = grafana_internal_url() + "/api/admin/provisioning/alerting/reload"
     if not password:
         return {"ok": False, "status": None,
