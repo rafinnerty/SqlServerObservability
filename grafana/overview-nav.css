@@ -4,6 +4,21 @@
   background: rgba(56, 139, 253, 0.10) !important;
 }
 
+/* Grafana 13.0.2 dashboard links only map a fixed icon set (external link,
+   dashboard, question, info, bolt, doc, cloud). "home" is not in that map, so
+   the Overview link uses a blank icon and this rule draws a home mark that
+   matches Grafana's 14px nav glyphs and currentColor. */
+[data-testid="data-testid Dashboard link container"] > a[href*="/d/sql-server-overview"]::before {
+  content: "";
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  flex: 0 0 14px;
+  background-color: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.4 7.3 8 2.6l5.6 4.7'/%3E%3Cpath d='M4.1 6.9V13.4h7.8V6.9'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.4 7.3 8 2.6l5.6 4.7'/%3E%3Cpath d='M4.1 6.9V13.4h7.8V6.9'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
 [data-testid="data-testid Dashboard link container"] > a[href*="/d/sql-server-overview"]:focus-visible {
   outline: 2px solid #79b8ff !important;
   outline-offset: 2px !important;

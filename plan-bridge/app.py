@@ -205,16 +205,28 @@ def add_navigation(body: str, path: str, host_header: str | None = None) -> str:
         border = "#388bfd" if primary else "#484f58"
         color = "#ffffff" if primary else "#e6edf3"
         shadow = ""
+        display = "inline-block"
         if overview:
             bg = "rgba(56,139,253,0.12)"
             border = "rgba(56,139,253,0.7)"
             color = "#e6edf3"
             shadow = "box-shadow:0 0 0 1px rgba(56,139,253,0.18);"
-        return (f'<a href="{html.escape(url, quote=True)}" style="display:inline-block;background:{bg};'
+            display = "inline-flex;align-items:center;gap:6px"
+        return (f'<a href="{html.escape(url, quote=True)}" style="display:{display};background:{bg};'
                 f'color:{color};border:1px solid {border};{shadow}border-radius:6px;padding:6px 14px;'
                 f'font-weight:600;text-decoration:none;line-height:1.3;white-space:nowrap">{label}</a>')
 
-    links = [link(grafana + "/d/sql-server-overview", "&#8592; Overview", overview=True)]
+    # Inline home mark for the Overview pill. currentColor keeps the stroke on the
+    # same #e6edf3 as the label; 14px / 1.5 stroke matches the 14px nav type.
+    overview_home = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 16 16" '
+        'fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" '
+        'stroke-linejoin="round" aria-hidden="true">'
+        '<path d="M2.4 7.3 8 2.6l5.6 4.7"/>'
+        '<path d="M4.1 6.9V13.4h7.8V6.9"/>'
+        "</svg>"
+    )
+    links = [link(grafana + "/d/sql-server-overview", overview_home + "Overview", overview=True)]
     path = path.rstrip("/") or "/"
     if path == "/alerts":
         links.append(link(public_path("/alerts/config"), "&#9881; Alert Config", True))

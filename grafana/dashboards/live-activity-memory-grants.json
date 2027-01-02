@@ -41,7 +41,7 @@
       "title": "Overview",
       "type": "link",
       "url": "/d/sql-server-overview",
-      "icon": "dashboard",
+      "icon": "",
       "keepTime": true,
       "includeVars": true,
       "targetBlank": false,
