@@ -309,14 +309,28 @@ def check_grafana():
 
 
 def check_webhook():
-    sample = {"status": "firing", "alerts": [{"status": "firing",
-              "labels": {"alertname": "verify_live self-test", "severity": "info", "target": "sql1"},
-              "annotations": {"summary": "verify_live.py webhook self-test"},
-              "startsAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}]}
-    s1, b1 = http("POST", f"{BRIDGE}/alerts/webhook", sample)
-    s2, b2 = http("GET", f"{BRIDGE}/alerts")
-    return {"post_http": s1, "post_body": b1[:80], "alerts_page_http": s2,
-            "self_test_listed": "verify_live self-test" in b2, "rows_listed": b2.count("<tr>") - 1}
+    starts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    labels = {"alertname": "verify_live self-test", "severity": "info", "target": "sql1"}
+    annotations = {"summary": "verify_live.py webhook self-test"}
+    sample = {"status": "firing", "alerts": [{"status": "firing", "labels": labels,
+              "annotations": annotations, "startsAt": starts}]}
+    resolved = {"status": "resolved", "alerts": [{"status": "resolved", "labels": labels,
+                "annotations": annotations, "startsAt": starts,
+                "endsAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}]}
+    s1, b1, s2, b2 = 0, "", 0, ""
+    try:
+        s1, b1 = http("POST", f"{BRIDGE}/alerts/webhook", sample)
+        # Default /alerts lists Grafana's live firing alerts when Grafana is reachable,
+        # so confirm the webhook was stored on the history view.
+        s2, b2 = http("GET", f"{BRIDGE}/alerts?all=1")
+        firing_status, firing_body = http("GET", f"{BRIDGE}/alerts")
+        return {"post_http": s1, "post_body": b1[:80], "alerts_page_http": firing_status,
+                "history_page_http": s2,
+                "self_test_listed": "verify_live self-test" in b2,
+                "rows_listed": b2.count("<tr>") - 1,
+                "firing_page_ok": firing_status == 200 and "Active firing alerts" in firing_body}
+    finally:
+        http("POST", f"{BRIDGE}/alerts/webhook", resolved)
 
 
 def print_demo_session() -> int:

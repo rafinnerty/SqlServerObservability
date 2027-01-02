@@ -765,7 +765,7 @@
       "id": 15,
       "type": "stat",
       "title": "Active Alerts",
-      "description": "Grafana alert instances that are firing now (mssql_active_alerts from plan-bridge, based on the alert notifications Grafana sends to plan-bridge's webhook). Green OK when nothing is firing; red with the count when one or more alerts are firing. Click to view the alert notifications or to choose and tune alert rules.",
+      "description": "Grafana alert instances that are firing now (mssql_active_alerts from plan-bridge: live Grafana Alertmanager alerts when Grafana is reachable, otherwise the deduplicated webhook history). Green OK when nothing is firing; red with the count when one or more alerts are firing. Click to view the alert notifications or to choose and tune alert rules.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"

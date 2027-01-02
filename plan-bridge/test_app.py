@@ -11,6 +11,7 @@ import sys
 import threading
 import types
 import unittest
+import unittest.mock
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -1131,6 +1132,168 @@ class AlertsPageFiringOnlyTests(unittest.TestCase):
         self.assertEqual(body.count("LaterResolved summary"), 2)
         self.assertIn("resolved", body)
         self.assertIn('href="/alerts"', body)
+
+    def test_alerts_pages_omit_plan_visualizer_link(self):
+        for path in ("/alerts", "/alerts?all=1"):
+            status, body = self.get(path)
+            self.assertEqual(status, 200)
+            self.assertNotIn("Plan Visualizer", body)
+            self.assertNotIn('<a href="/">Plan Visualizer</a>', body)
+
+
+class AlertIdentityAndGrafanaReconcileTests(unittest.TestCase):
+    BACKUP_LABELS = {
+        "alertname": "Database full backup overdue (> 7 days)",
+        "severity": "warning",
+        "target": "sql2",
+        "db": "AgTest",
+        "grafana_folder": "SQL Server Alerts",
+        "stack": "sql-observability",
+        "__alert_rule_uid__": "sqlobs-backup-overdue",
+    }
+
+    def setUp(self):
+        with app.ALERT_LOCK:
+            self.saved = list(app.ALERT_LOG)
+            app.ALERT_LOG.clear()
+        app.invalidate_grafana_alerts_cache()
+
+    def tearDown(self):
+        app.invalidate_grafana_alerts_cache()
+        with app.ALERT_LOCK:
+            app.ALERT_LOG.clear()
+            app.ALERT_LOG.extend(self.saved)
+
+    @staticmethod
+    def metric():
+        for line in app.render_metrics({"events": []}, app.datetime.now(app.timezone.utc)).splitlines():
+            if line.startswith("mssql_active_alerts "):
+                return float(line.split()[1])
+        return None
+
+    def record(self, status, fingerprint, labels, summary="s"):
+        app.record_alert_notification({"status": status, "alerts": [{
+            "status": status, "fingerprint": fingerprint, "labels": labels,
+            "annotations": {"summary": summary}}]})
+
+    def test_legacy_firing_cleared_by_fingerprinted_resolved(self):
+        labels = dict(self.BACKUP_LABELS)
+        self.record("firing", "", labels, "sql2/AgTest never backed up")
+        self.record("firing", "fp-agtest", labels, "sql2/AgTest never backed up")
+        self.assertEqual(len(app.webhook_active_alert_instances()), 1)
+        self.assertEqual(self.metric(), 1)
+        page = app.render_alerts_page()
+        self.assertEqual(page.count("sql2/AgTest never backed up"), 1)
+        resolved_labels = dict(labels)
+        resolved_labels["rule_uid"] = resolved_labels.pop("__alert_rule_uid__")
+        self.record("resolved", "fp-agtest", resolved_labels, "sql2/AgTest backup recovered")
+        self.assertEqual(app.webhook_active_alert_instances(), [])
+        self.assertEqual(self.metric(), 0)
+        self.assertNotIn("AgTest", app.render_alerts_page())
+        history = app.render_alerts_page(show_all=True)
+        self.assertIn("sql2/AgTest never backed up", history)
+        self.assertIn("sql2/AgTest backup recovered", history)
+
+    def test_legacy_and_fingerprinted_rows_share_identity(self):
+        legacy = {"fingerprint": "", "alertname": self.BACKUP_LABELS["alertname"],
+                  "severity": "warning", "target": "sql2", "db": "AgTest",
+                  "labels": dict(self.BACKUP_LABELS)}
+        newer = {"fingerprint": "fp-agtest", "labels": dict(self.BACKUP_LABELS)}
+        newer["labels"]["rule_uid"] = newer["labels"].pop("__alert_rule_uid__")
+        self.assertEqual(app._alert_identity(legacy), app._alert_identity(newer))
+        self.assertTrue(app._alert_identity(legacy).startswith("lbl:"))
+
+    def test_live_grafana_alerts_replace_webhook_orphans(self):
+        self.record("firing", "", dict(self.BACKUP_LABELS), "orphaned sql2/AgTest")
+        grafana_alerts = [{
+            "labels": {"alertname": "SQL Agent job failed", "severity": "warning",
+                       "target": "sql1", "__alert_rule_uid__": "sqlobs-agent-job-failed"},
+            "annotations": {"summary": "3 failed jobs in 24h"},
+            "startsAt": "2027-01-02T10:00:00Z",
+            "fingerprint": "live-1",
+            "status": {"state": "active", "silencedBy": [], "inhibitedBy": []},
+        }]
+        calls = []
+
+        class _Resp:
+            status = 200
+
+            def read(self, n=-1):
+                return json.dumps(grafana_alerts).encode()
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        def fake_urlopen(req, timeout=None):
+            calls.append((req.full_url, timeout, req.get_header("Authorization")))
+            return _Resp()
+
+        with EnvPatch(GF_SECURITY_ADMIN_PASSWORD="ci-only", GRAFANA_INTERNAL_URL="http://grafana:3000"):
+            with unittest.mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+                active = app.active_alert_instances()
+                self.assertEqual(len(active), 1)
+                self.assertEqual(active[0]["summary"], "3 failed jobs in 24h")
+                self.assertEqual(self.metric(), 1)
+                page = app.render_alerts_page()
+                self.assertIn("3 failed jobs in 24h", page)
+                self.assertNotIn("orphaned sql2/AgTest", page)
+                self.assertEqual(len(calls), 1)
+                self.assertIn("/api/alertmanager/grafana/api/v2/alerts", calls[0][0])
+                self.assertLessEqual(calls[0][1], 3)
+                app.active_alert_instances()
+                self.assertEqual(len(calls), 1)  # brief cache: second scrape does not re-query
+
+    def test_grafana_unreachable_falls_back_to_webhook_log(self):
+        self.record("firing", "aaa", {"alertname": "Still firing", "severity": "warning", "target": "sql1"},
+                    "keep me")
+
+        def boom(req, timeout=None):
+            raise OSError("grafana unreachable")
+
+        with EnvPatch(GF_SECURITY_ADMIN_PASSWORD="ci-only", GRAFANA_INTERNAL_URL="http://grafana:3000"):
+            with unittest.mock.patch("urllib.request.urlopen", side_effect=boom):
+                with self.assertLogs("plan-bridge", level="WARNING"):
+                    active = app.active_alert_instances()
+                self.assertEqual(len(active), 1)
+                self.assertEqual(active[0]["summary"], "keep me")
+                self.assertEqual(self.metric(), 1)
+                self.assertIn("keep me", app.render_alerts_page())
+
+    def test_missing_grafana_credentials_use_webhook_log(self):
+        self.record("firing", "", {"alertname": "Webhook only", "target": "sql1"}, "from webhook")
+        with EnvPatch(GF_SECURITY_ADMIN_PASSWORD=None, GF_SECURITY_ADMIN_PASSWORD_FILE=None):
+            self.assertIsNone(app.live_grafana_alert_instances())
+            self.assertEqual(self.metric(), 1)
+            self.assertIn("from webhook", app.render_alerts_page())
+
+
+class BackupAgeSecondaryExclusionTests(unittest.TestCase):
+    EXCLUDE = re.compile(
+        r"AND NOT EXISTS \(\s+"
+        r"SELECT 1\s+"
+        r"FROM sys\.dm_hadr_database_replica_states AS drs\s+"
+        r"WHERE drs\.database_id = d\.database_id\s+"
+        r"AND drs\.is_local = 1\s+"
+        r"AND drs\.is_primary_replica = 0\s+"
+        r"\)",
+        re.S,
+    )
+
+    def test_backup_age_queries_exclude_local_ag_secondaries(self):
+        ops = os.path.join(REPO_ROOT, "sql_exporter", "collectors", "sqlserver_ops.collector.yml")
+        daily = os.path.join(REPO_ROOT, "sql_exporter", "collectors", "daily_checks.collector.yml")
+        with open(ops, encoding="utf-8") as fh:
+            ops_text = fh.read()
+        with open(daily, encoding="utf-8") as fh:
+            daily_text = fh.read()
+        self.assertRegex(ops_text, self.EXCLUDE)
+        self.assertEqual(len(self.EXCLUDE.findall(daily_text)), 2)
+        self.assertIn("mssql_backup_age_hours", ops_text)
+        self.assertIn("mssql_diff_backup_age_hours", daily_text)
+        self.assertIn("mssql_log_backup_age_minutes", daily_text)
 
 
 # ---------------------------------------------------------------------------
