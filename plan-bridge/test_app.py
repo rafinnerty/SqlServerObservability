@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import threading
 import types
@@ -1598,3 +1599,88 @@ class TempdbDeepDiveTests(unittest.TestCase):
         self.assertIn("EXECUTE AS LOGIN = N'sql_exporter_mon'", text)
         self.assertNotRegex(text, r"(?i)GRANT\s+sysadmin")
         self.assertNotRegex(text, r"(?i)ALTER SERVER ROLE\s+\[?sysadmin")
+
+
+class DashboardDynamicSqlTests(unittest.TestCase):
+    """SQL Server truncates nvarchar concatenations at 4,000 chars unless one operand is nvarchar(max)."""
+
+    _ASSIGN = re.compile(
+        r"(?:DECLARE\s+@sql\s+nvarchar\s*\(\s*max\s*\)\s*=|SET\s+@sql\s*=)",
+        re.I,
+    )
+    _MAX_CAST = re.compile(r"nvarchar\s*\(\s*max\s*\)", re.I)
+
+    def _walk_sql(self, obj, acc):
+        if isinstance(obj, dict):
+            for v in obj.values():
+                self._walk_sql(v, acc)
+        elif isinstance(obj, list):
+            for v in obj:
+                self._walk_sql(v, acc)
+        elif isinstance(obj, str) and "@sql" in obj.lower():
+            acc.append(obj)
+
+    def _concat_exprs(self, sql):
+        exprs = []
+        for m in self._ASSIGN.finditer(sql):
+            i, depth, buf = m.end(), 0, []
+            while i < len(sql):
+                ch = sql[i]
+                if ch in "Nn" and i + 1 < len(sql) and sql[i + 1] == "'":
+                    i += 1
+                    ch = sql[i]
+                if ch == "'":
+                    i += 1
+                    lit = []
+                    while i < len(sql):
+                        if sql[i] == "'" and i + 1 < len(sql) and sql[i + 1] == "'":
+                            lit.append("'")
+                            i += 2
+                            continue
+                        if sql[i] == "'":
+                            i += 1
+                            break
+                        lit.append(sql[i])
+                        i += 1
+                    buf.append(("lit", "".join(lit)))
+                    continue
+                if ch == "(":
+                    depth += 1
+                elif ch == ")":
+                    depth -= 1
+                elif ch == ";" and depth <= 0:
+                    break
+                buf.append(("txt", ch))
+                i += 1
+            exprs.append(buf)
+        return exprs
+
+    def test_long_sql_concatenations_cast_to_nvarchar_max(self):
+        import glob
+        paths = sorted(glob.glob(os.path.join(REPO_ROOT, "grafana", "dashboards", "*.json")))
+        self.assertTrue(paths)
+        checked = 0
+        for path in paths:
+            with open(path, encoding="utf-8") as fh:
+                doc = json.load(fh)
+            sqls = []
+            self._walk_sql(doc, sqls)
+            for sql in sqls:
+                for parts in self._concat_exprs(sql):
+                    text = "".join(p[1] for p in parts)
+                    if "+" not in text:
+                        continue
+                    lit_len = sum(len(p[1]) for p in parts if p[0] == "lit")
+                    quotename_slots = text.upper().count("QUOTENAME")
+                    # QUOTENAME() returns nvarchar(258); literals keep their own length.
+                    declared = lit_len + quotename_slots * 258
+                    if declared <= 4000:
+                        continue
+                    checked += 1
+                    self.assertRegex(
+                        text,
+                        self._MAX_CAST,
+                        f"{os.path.basename(path)}: dynamic @sql concatenation is {declared} chars "
+                        "and needs an nvarchar(max) cast",
+                    )
+        self.assertGreaterEqual(checked, 1)
