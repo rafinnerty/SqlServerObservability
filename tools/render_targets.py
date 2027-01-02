@@ -200,7 +200,9 @@ OVERVIEW_LINK = {
     "title": "Overview",
     "type": "link",
     "url": "/d/sql-server-overview",
-    "icon": "dashboard",
+    # Grafana 13.0.2 LINK_ICON_MAP has no "home" key. A blank icon renders no
+    # Grafana glyph; grafana/overview-nav.css draws the home mark on this pill.
+    "icon": "",
     "keepTime": True,
     "includeVars": True,
     "targetBlank": False,
@@ -246,6 +248,13 @@ def ensure_navigation_links(text: str) -> str:
     if not any(str(l.get("url") or "") in ("/d/sql-server-overview", "/d/sql-server-overview/")
                for l in updated):
         updated.insert(0, dict(OVERVIEW_LINK))
+    else:
+        for i, l in enumerate(updated):
+            url = str(l.get("url") or "")
+            if url in ("/d/sql-server-overview", "/d/sql-server-overview/") and l.get("title") == "Overview":
+                if l.get("icon") != OVERVIEW_LINK["icon"]:
+                    updated[i] = dict(l, icon=OVERVIEW_LINK["icon"])
+                break
     if updated == links:
         return text
 

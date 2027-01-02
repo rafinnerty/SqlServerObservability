@@ -1419,6 +1419,10 @@ class NavigationTests(FailoverTestBase):
                 self.assertIn("background:rgba(56,139,253,0.12);", overview)
                 self.assertIn("border:1px solid rgba(56,139,253,0.7);", overview)
                 self.assertNotIn("background:#1f6feb", overview)
+                self.assertIn("<svg ", overview)
+                self.assertIn('aria-hidden="true"', overview)
+                self.assertIn("Overview", overview)
+                self.assertNotIn("&#8592; Overview", overview)
 
     def test_alerts_and_alert_config_link_to_each_other(self):
         for path in ("/alerts", "/alerts?all=1"):
@@ -1478,6 +1482,9 @@ class NavigationTests(FailoverTestBase):
                 links = doc["links"]
                 pairs = [(l.get("title"), l.get("url")) for l in links]
                 self.assertIn(("Overview", "/d/sql-server-overview"), pairs)
+                overview = [l for l in links if l.get("title") == "Overview"]
+                self.assertEqual(len(overview), 1)
+                self.assertEqual(overview[0].get("icon"), "")
                 alerts = [u for t, u in pairs if "alerts" in (t or "").lower()]
                 self.assertEqual(alerts, [rt.dashboard_bridge_base(json.dumps(doc)) + "/alerts"])
                 self.assertEqual(alerts, [base + "/alerts"])
