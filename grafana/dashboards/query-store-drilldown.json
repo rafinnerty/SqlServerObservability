@@ -804,7 +804,7 @@
       "id": 16,
       "type": "table",
       "title": "Flipped / Regressed Plans",
-      "description": "Compares each query's dominant plan in the dashboard time range with its best historical plan over Baseline days. regression_factor is recent average duration divided by the best plan's average duration. recent_execs and best_execs show the sample size for each plan (baseline requires >= 3 executions) so you can check sample size before forcing best_plan_id. Click recent_plan_id or best_plan_id to compare the plans in plan_visualizer_v4. Copy force_plan_sql to force the historical best plan.",
+      "description": "Compares each query's dominant plan in the dashboard time range with its best historical plan over Baseline days. regression_factor is recent average duration divided by the best plan's average duration. recent_execs and best_execs show the sample size for each plan (baseline requires >= 3 executions). confidence uses Welch's t-test with pooled variance across Query Store intervals: High = t >= 3.0 and >= 5 executions each, Medium = t >= 2.0, Low = noisy or small sample. est_gain_s is the estimated seconds saved if recent executions had run at the baseline average duration. Click recent_plan_id or best_plan_id to compare the plans in plan_visualizer_v4. Copy force_plan_sql to force the historical best plan.",
       "datasource": {
         "type": "mssql",
         "uid": "${ds}"
@@ -821,7 +821,7 @@
             "type": "mssql",
             "uid": "${ds}"
           },
-          "rawSql": "DECLARE @db sysname = ${database:sqlstring};\nDECLARE @from datetimeoffset = CAST($__timeFrom() AS datetimeoffset);\nDECLARE @to   datetimeoffset = CAST($__timeTo() AS datetimeoffset);\nDECLARE @baseline_days int = TRY_CONVERT(int, ${baseline_days:sqlstring});\nIF @baseline_days IS NULL OR @baseline_days < 1 OR @baseline_days > 90 SET @baseline_days = 14;\n\nIF @db IS NULL\n   OR HAS_DBACCESS(@db) <> 1\n   OR NOT EXISTS (SELECT 1 FROM sys.databases WHERE name = @db AND is_query_store_on = 1 AND state = 0)\n   OR EXISTS (\n        SELECT 1\n        FROM sys.databases AS d\n        INNER JOIN sys.dm_hadr_database_replica_states AS drs\n                ON drs.database_id = d.database_id AND drs.is_local = 1\n        INNER JOIN sys.availability_replicas AS ar\n                ON ar.replica_id = drs.replica_id\n        WHERE d.name = @db\n          AND ISNULL(drs.is_primary_replica, 0) = 0\n          AND ar.secondary_role_allow_connections_desc = N'NO'\n   )\nBEGIN\n    SELECT CAST(NULL AS bigint) AS query_id WHERE 1 = 0;\n    RETURN;\nEND;\n\n\nDECLARE @sql nvarchar(max) = N'\n;WITH recent_per_plan AS (\n    SELECT p.query_id, p.plan_id,\n           SUM(rs.count_executions) AS executions,\n           SUM(rs.avg_duration * rs.count_executions) / NULLIF(SUM(rs.count_executions), 0) / 1000.0 AS avg_duration_ms,\n           SUM(rs.avg_cpu_time * rs.count_executions) / NULLIF(SUM(rs.count_executions), 0) / 1000.0 AS avg_cpu_ms,\n           MAX(CAST(p.is_forced_plan AS int)) AS is_forced_plan,\n           MAX(p.force_failure_count) AS force_failure_count\n    FROM ' + QUOTENAME(@db) + N'.sys.query_store_runtime_stats AS rs\n    INNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_runtime_stats_interval AS rsi\n        ON rsi.runtime_stats_interval_id = rs.runtime_stats_interval_id\n    INNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_plan AS p ON p.plan_id = rs.plan_id\n    WHERE rsi.start_time < @to AND rsi.end_time > @from AND rs.execution_type = 0\n    GROUP BY p.query_id, p.plan_id\n),\nrecent_dom AS (\n    SELECT *, ROW_NUMBER() OVER (PARTITION BY query_id ORDER BY executions DESC, avg_duration_ms DESC) AS rn\n    FROM recent_per_plan\n),\nbaseline_per_plan AS (\n    SELECT p.query_id, p.plan_id,\n           SUM(rs.count_executions) AS executions,\n           SUM(rs.avg_duration * rs.count_executions) / NULLIF(SUM(rs.count_executions), 0) / 1000.0 AS avg_duration_ms,\n           SUM(rs.avg_cpu_time * rs.count_executions) / NULLIF(SUM(rs.count_executions), 0) / 1000.0 AS avg_cpu_ms\n    FROM ' + QUOTENAME(@db) + N'.sys.query_store_runtime_stats AS rs\n    INNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_runtime_stats_interval AS rsi\n        ON rsi.runtime_stats_interval_id = rs.runtime_stats_interval_id\n    INNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_plan AS p ON p.plan_id = rs.plan_id\n    WHERE rsi.start_time >= DATEADD(day, -@baseline_days, SYSUTCDATETIME())\n      AND rs.execution_type = 0\n    GROUP BY p.query_id, p.plan_id\n    HAVING SUM(rs.count_executions) >= 3\n),\nbest AS (\n    SELECT *, ROW_NUMBER() OVER (PARTITION BY query_id ORDER BY avg_duration_ms ASC, executions DESC) AS rn\n    FROM baseline_per_plan\n)\nSELECT\n    N''Analyze recent'' AS Analyze,\n    LOWER(CONVERT(nvarchar(128), @@SERVERNAME)) AS target_name,\n    r.query_id,\n    r.plan_id AS recent_plan_id,\n    b.plan_id AS best_plan_id,\n    CAST(r.avg_duration_ms / NULLIF(b.avg_duration_ms, 0) AS decimal(18, 1)) AS regression_factor,\n    CAST(r.avg_duration_ms AS decimal(18, 2)) AS recent_avg_duration_ms,\n    CAST(b.avg_duration_ms AS decimal(18, 2)) AS baseline_avg_duration_ms,\n    CAST(r.avg_cpu_ms AS decimal(18, 2)) AS recent_avg_cpu_ms,\n    CAST(b.avg_cpu_ms AS decimal(18, 2)) AS baseline_avg_cpu_ms,\n    CAST(r.executions AS bigint) AS recent_execs,\n    CAST(b.executions AS bigint) AS best_execs,\n    CASE WHEN r.is_forced_plan = 1 THEN N''yes'' ELSE N''no'' END AS recent_forced,\n    CAST(r.force_failure_count AS bigint) AS force_failure_count,\n    N''EXEC sp_query_store_force_plan @query_id = '' + CAST(r.query_id AS nvarchar(20))\n        + N'', @plan_id = '' + CAST(b.plan_id AS nvarchar(20)) + N'';'' AS force_plan_sql,\n    LEFT(REPLACE(REPLACE(qt.query_sql_text, CHAR(13), N'' ''), CHAR(10), N'' ''), 160) AS query_snippet\nFROM recent_dom AS r\nINNER JOIN best AS b ON b.query_id = r.query_id AND b.rn = 1\nINNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_query AS q ON q.query_id = r.query_id\nINNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_query_text AS qt ON qt.query_text_id = q.query_text_id\nWHERE r.rn = 1\n  AND r.executions >= 3\n  AND r.avg_duration_ms >= 1\n  AND b.avg_duration_ms > 0\n  AND (r.plan_id <> b.plan_id OR r.avg_duration_ms >= b.avg_duration_ms * 1.5)\n  AND r.avg_duration_ms > b.avg_duration_ms\nORDER BY regression_factor DESC, r.executions DESC;';\nEXEC sys.sp_executesql @sql,\n     N'@from datetimeoffset, @to datetimeoffset, @baseline_days int',\n     @from = @from, @to = @to, @baseline_days = @baseline_days;\n",
+          "rawSql": "DECLARE @db sysname = ${database:sqlstring};\nDECLARE @from datetimeoffset = CAST($__timeFrom() AS datetimeoffset);\nDECLARE @to   datetimeoffset = CAST($__timeTo() AS datetimeoffset);\nDECLARE @baseline_days int = TRY_CONVERT(int, ${baseline_days:sqlstring});\nIF @baseline_days IS NULL OR @baseline_days < 1 OR @baseline_days > 90 SET @baseline_days = 14;\n\nIF @db IS NULL\n   OR HAS_DBACCESS(@db) <> 1\n   OR NOT EXISTS (SELECT 1 FROM sys.databases WHERE name = @db AND is_query_store_on = 1 AND state = 0)\n   OR EXISTS (\n        SELECT 1\n        FROM sys.databases AS d\n        INNER JOIN sys.dm_hadr_database_replica_states AS drs\n                ON drs.database_id = d.database_id AND drs.is_local = 1\n        INNER JOIN sys.availability_replicas AS ar\n                ON ar.replica_id = drs.replica_id\n        WHERE d.name = @db\n          AND ISNULL(drs.is_primary_replica, 0) = 0\n          AND ar.secondary_role_allow_connections_desc = N'NO'\n   )\nBEGIN\n    SELECT CAST(NULL AS bigint) AS query_id WHERE 1 = 0;\n    RETURN;\nEND;\n\n\nDECLARE @sql nvarchar(max) = N'\n;WITH recent_intervals AS (\n    SELECT p.query_id, p.plan_id,\n           CAST(rs.count_executions AS float) AS n_i,\n           CAST(rs.avg_duration AS float) / 1000.0 AS avg_ms,\n           CAST(rs.stdev_duration AS float) / 1000.0 AS stdev_ms,\n           CAST(rs.avg_cpu_time AS float) / 1000.0 AS avg_cpu_ms,\n           CAST(p.is_forced_plan AS int) AS is_forced_plan,\n           p.force_failure_count\n    FROM ' + QUOTENAME(@db) + N'.sys.query_store_runtime_stats AS rs\n    INNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_runtime_stats_interval AS rsi\n        ON rsi.runtime_stats_interval_id = rs.runtime_stats_interval_id\n    INNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_plan AS p ON p.plan_id = rs.plan_id\n    WHERE rsi.start_time < @to AND rsi.end_time > @from AND rs.execution_type = 0\n),\nrecent_means AS (\n    SELECT query_id, plan_id,\n           SUM(n_i) AS executions,\n           SUM(avg_ms * n_i) / NULLIF(SUM(n_i), 0) AS avg_duration_ms,\n           SUM(avg_cpu_ms * n_i) / NULLIF(SUM(n_i), 0) AS avg_cpu_ms,\n           MAX(is_forced_plan) AS is_forced_plan,\n           MAX(force_failure_count) AS force_failure_count\n    FROM recent_intervals\n    GROUP BY query_id, plan_id\n),\nrecent_per_plan AS (\n    SELECT m.query_id, m.plan_id, m.executions, m.avg_duration_ms, m.avg_cpu_ms,\n           m.is_forced_plan, m.force_failure_count,\n           CASE\n             WHEN SUM(i.n_i * (i.stdev_ms * i.stdev_ms\n                               + (i.avg_ms - m.avg_duration_ms) * (i.avg_ms - m.avg_duration_ms)))\n                  / NULLIF(m.executions, 0) < 0 THEN 0.0\n             ELSE SUM(i.n_i * (i.stdev_ms * i.stdev_ms\n                               + (i.avg_ms - m.avg_duration_ms) * (i.avg_ms - m.avg_duration_ms)))\n                  / NULLIF(m.executions, 0)\n           END AS var_duration_ms2\n    FROM recent_means AS m\n    INNER JOIN recent_intervals AS i\n            ON i.query_id = m.query_id AND i.plan_id = m.plan_id\n    GROUP BY m.query_id, m.plan_id, m.executions, m.avg_duration_ms, m.avg_cpu_ms,\n             m.is_forced_plan, m.force_failure_count\n),\nrecent_dom AS (\n    SELECT *, ROW_NUMBER() OVER (PARTITION BY query_id ORDER BY executions DESC, avg_duration_ms DESC) AS rn\n    FROM recent_per_plan\n),\nbaseline_intervals AS (\n    SELECT p.query_id, p.plan_id,\n           CAST(rs.count_executions AS float) AS n_i,\n           CAST(rs.avg_duration AS float) / 1000.0 AS avg_ms,\n           CAST(rs.stdev_duration AS float) / 1000.0 AS stdev_ms,\n           CAST(rs.avg_cpu_time AS float) / 1000.0 AS avg_cpu_ms\n    FROM ' + QUOTENAME(@db) + N'.sys.query_store_runtime_stats AS rs\n    INNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_runtime_stats_interval AS rsi\n        ON rsi.runtime_stats_interval_id = rs.runtime_stats_interval_id\n    INNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_plan AS p ON p.plan_id = rs.plan_id\n    WHERE rsi.start_time >= DATEADD(day, -@baseline_days, SYSUTCDATETIME())\n      AND rs.execution_type = 0\n),\nbaseline_means AS (\n    SELECT query_id, plan_id,\n           SUM(n_i) AS executions,\n           SUM(avg_ms * n_i) / NULLIF(SUM(n_i), 0) AS avg_duration_ms,\n           SUM(avg_cpu_ms * n_i) / NULLIF(SUM(n_i), 0) AS avg_cpu_ms\n    FROM baseline_intervals\n    GROUP BY query_id, plan_id\n    HAVING SUM(n_i) >= 3\n),\nbaseline_per_plan AS (\n    SELECT m.query_id, m.plan_id, m.executions, m.avg_duration_ms, m.avg_cpu_ms,\n           CASE\n             WHEN SUM(i.n_i * (i.stdev_ms * i.stdev_ms\n                               + (i.avg_ms - m.avg_duration_ms) * (i.avg_ms - m.avg_duration_ms)))\n                  / NULLIF(m.executions, 0) < 0 THEN 0.0\n             ELSE SUM(i.n_i * (i.stdev_ms * i.stdev_ms\n                               + (i.avg_ms - m.avg_duration_ms) * (i.avg_ms - m.avg_duration_ms)))\n                  / NULLIF(m.executions, 0)\n           END AS var_duration_ms2\n    FROM baseline_means AS m\n    INNER JOIN baseline_intervals AS i\n            ON i.query_id = m.query_id AND i.plan_id = m.plan_id\n    GROUP BY m.query_id, m.plan_id, m.executions, m.avg_duration_ms, m.avg_cpu_ms\n),\nbest AS (\n    SELECT *, ROW_NUMBER() OVER (PARTITION BY query_id ORDER BY avg_duration_ms ASC, executions DESC) AS rn\n    FROM baseline_per_plan\n)\nSELECT\n    N''Analyze recent'' AS Analyze,\n    LOWER(CONVERT(nvarchar(128), @@SERVERNAME)) AS target_name,\n    r.query_id,\n    r.plan_id AS recent_plan_id,\n    b.plan_id AS best_plan_id,\n    CASE\n      WHEN (s.se > 0 AND (r.avg_duration_ms - b.avg_duration_ms) / s.se >= 3.0\n            AND r.executions >= 5 AND b.executions >= 5)\n        OR (s.se = 0 AND r.avg_duration_ms > b.avg_duration_ms\n            AND r.executions >= 10 AND b.executions >= 10)\n        THEN N''High''\n      WHEN (s.se > 0 AND (r.avg_duration_ms - b.avg_duration_ms) / s.se >= 2.0\n            AND r.executions >= 3 AND b.executions >= 3)\n        OR (s.se = 0 AND r.avg_duration_ms > b.avg_duration_ms\n            AND r.executions >= 5 AND b.executions >= 5)\n        THEN N''Medium''\n      ELSE N''Low''\n    END AS confidence,\n    CASE WHEN s.se > 0\n         THEN CAST((r.avg_duration_ms - b.avg_duration_ms) / s.se AS decimal(18, 1))\n         ELSE CAST(NULL AS decimal(18, 1))\n    END AS t_stat,\n    CAST((r.avg_duration_ms - b.avg_duration_ms) * CAST(r.executions AS float) / 1000.0 AS decimal(18, 2)) AS est_gain_s,\n    CAST(r.avg_duration_ms / NULLIF(b.avg_duration_ms, 0) AS decimal(18, 1)) AS regression_factor,\n    CAST(r.avg_duration_ms AS decimal(18, 2)) AS recent_avg_duration_ms,\n    CAST(b.avg_duration_ms AS decimal(18, 2)) AS baseline_avg_duration_ms,\n    CAST(r.avg_cpu_ms AS decimal(18, 2)) AS recent_avg_cpu_ms,\n    CAST(b.avg_cpu_ms AS decimal(18, 2)) AS baseline_avg_cpu_ms,\n    CAST(r.executions AS bigint) AS recent_execs,\n    CAST(b.executions AS bigint) AS best_execs,\n    CASE WHEN r.is_forced_plan = 1 THEN N''yes'' ELSE N''no'' END AS recent_forced,\n    CAST(r.force_failure_count AS bigint) AS force_failure_count,\n    N''EXEC sp_query_store_force_plan @query_id = '' + CAST(r.query_id AS nvarchar(20))\n        + N'', @plan_id = '' + CAST(b.plan_id AS nvarchar(20)) + N'';'' AS force_plan_sql,\n    LEFT(REPLACE(REPLACE(qt.query_sql_text, CHAR(13), N'' ''), CHAR(10), N'' ''), 160) AS query_snippet\nFROM recent_dom AS r\nINNER JOIN best AS b ON b.query_id = r.query_id AND b.rn = 1\nCROSS APPLY (\n    SELECT SQRT(r.var_duration_ms2 / NULLIF(r.executions, 0)\n              + b.var_duration_ms2 / NULLIF(b.executions, 0)) AS se\n) AS s\nINNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_query AS q ON q.query_id = r.query_id\nINNER JOIN ' + QUOTENAME(@db) + N'.sys.query_store_query_text AS qt ON qt.query_text_id = q.query_text_id\nWHERE r.rn = 1\n  AND r.executions >= 3\n  AND r.avg_duration_ms >= 1\n  AND b.avg_duration_ms > 0\n  AND (r.plan_id <> b.plan_id OR r.avg_duration_ms >= b.avg_duration_ms * 1.5)\n  AND r.avg_duration_ms > b.avg_duration_ms\nORDER BY est_gain_s DESC, regression_factor DESC, r.executions DESC;';\nEXEC sys.sp_executesql @sql,\n     N'@from datetimeoffset, @to datetimeoffset, @baseline_days int',\n     @from = @from, @to = @to, @baseline_days = @baseline_days;\n",
           "format": "table",
           "editorMode": "code",
           "rawQuery": true,
@@ -1085,6 +1085,74 @@
               {
                 "id": "custom.width",
                 "value": 150
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "confidence"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "High": {
+                        "color": "red",
+                        "index": 0
+                      },
+                      "Medium": {
+                        "color": "orange",
+                        "index": 1
+                      },
+                      "Low": {
+                        "color": "blue",
+                        "index": 2
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "custom.width",
+                "value": 100
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "t_stat"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 80
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "est_gain_s"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "suffix:s"
+              },
+              {
+                "id": "custom.width",
+                "value": 110
               }
             ]
           },
