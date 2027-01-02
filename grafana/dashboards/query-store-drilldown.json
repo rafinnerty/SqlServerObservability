@@ -804,7 +804,7 @@
       "id": 16,
       "type": "table",
       "title": "Flipped / Regressed Plans",
-      "description": "Compares each query's dominant plan in the dashboard time range with its best historical plan over Baseline days. regression_factor is recent average duration divided by the best plan's average duration. recent_execs and best_execs show the sample size for each plan (baseline requires >= 3 executions). confidence uses Welch's t-test with pooled variance across Query Store intervals: High = t >= 3.0 and >= 5 executions each, Medium = t >= 2.0, Low = noisy or small sample. est_gain_s is the estimated seconds saved if recent executions had run at the baseline average duration. Click recent_plan_id or best_plan_id to compare the plans in plan_visualizer_v4. Copy force_plan_sql to force the historical best plan.",
+      "description": "Compares each query's dominant plan in the dashboard time range with its best historical plan over Baseline days.\n\nt-stat (Welch's t-statistic): signal-to-noise ratio comparing the recent plan's average duration against the best historical plan, using pooled variance from Query Store's stdev_duration across intervals. Higher = more separation from noise.\n\nConfidence: High (red: t >= 3.0 and >= 5 executions on both plans, ~99%+ confidence), Medium (orange: t >= 2.0 or strong signal with 3-4 executions, ~95% confidence), Low (blue: t < 2.0 - high variance / could be noise).\n\nEst Gain: estimated total seconds saved in the recent window if the query had run on the best plan ((recent_avg - best_avg) * recent_execs). Rows are sorted by Est Gain descending.\n\nClick Recent Plan or Best Plan to compare the plans in plan_visualizer_v4. Copy Force Plan SQL to force the historical best plan.",
       "datasource": {
         "type": "mssql",
         "uid": "${ds}"
@@ -1152,11 +1152,15 @@
               },
               {
                 "id": "custom.width",
-                "value": 140
+                "value": 168
               },
               {
                 "id": "displayName",
                 "value": "Confidence"
+              },
+              {
+                "id": "description",
+                "value": "Confidence: High (red: t >= 3.0 and >= 5 executions on both plans, ~99%+ confidence), Medium (orange: t >= 2.0 or strong signal with 3-4 executions, ~95% confidence), Low (blue: t < 2.0 - high variance / could be noise)."
               }
             ]
           },
@@ -1168,11 +1172,15 @@
             "properties": [
               {
                 "id": "custom.width",
-                "value": 105
+                "value": 132
               },
               {
                 "id": "displayName",
                 "value": "t-stat"
+              },
+              {
+                "id": "description",
+                "value": "t-stat (Welch's t-statistic): signal-to-noise ratio comparing the recent plan's average duration against the best historical plan, using pooled variance from Query Store's stdev_duration across intervals. Higher = more separation from noise."
               }
             ]
           },
@@ -1188,11 +1196,15 @@
               },
               {
                 "id": "custom.width",
-                "value": 120
+                "value": 148
               },
               {
                 "id": "displayName",
                 "value": "Est Gain"
+              },
+              {
+                "id": "description",
+                "value": "Est Gain: estimated total seconds saved in the recent window if the query had run on the best plan ((recent_avg - best_avg) * recent_execs). Rows are sorted by Est Gain descending."
               }
             ]
           },
